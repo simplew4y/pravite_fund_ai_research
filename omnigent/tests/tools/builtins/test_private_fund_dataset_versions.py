@@ -173,8 +173,8 @@ def test_create_project_generates_internal_dataset_id(
             ORDER BY component
             """
         ).fetchall()
-    assert len(versions) == 4
-    assert all(from_version == to_version == "0.2.1" for _, from_version, to_version in versions)
+    assert len(versions) == 5
+    assert all(from_version == to_version == "0.2.3" for _, from_version, to_version in versions)
 
 
 def test_update_project_syncs_document_and_valuation_identity(

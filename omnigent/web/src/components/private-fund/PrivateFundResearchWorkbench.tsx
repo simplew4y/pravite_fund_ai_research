@@ -7,6 +7,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Columns2,
   Download,
   ExternalLink,
@@ -61,6 +62,7 @@ import { ResearchAssetLibrary } from "./ResearchAssetLibrary";
 import { PrivateFundHistoryPanel } from "./PrivateFundHistoryPanel";
 import { PrivateFundTrackingPanel } from "./PrivateFundTrackingPanel";
 import { PrivateFundValuationTrackingPanel } from "./PrivateFundValuationTrackingPanel";
+import { PrivateFundPrePostWorkbench } from "./pre-post/PrivateFundPrePostWorkbench";
 import { FilePathAwareMessageResponse } from "@/components/blocks/BlockRenderer";
 import { hostFetch } from "@/lib/host";
 import { usePrivateFundWorkspaceStore } from "@/store/privateFundWorkspaceStore";
@@ -81,6 +83,7 @@ type WorkspaceView =
   | "sources"
   | "notes"
   | "memos"
+  | "prePost"
   | "valuation"
   | "history"
   | "tracking";
@@ -123,6 +126,7 @@ const PRIMARY_WORKSPACE_VIEWS: WorkspaceViewMeta[] = [
 const SECONDARY_WORKSPACE_VIEWS: WorkspaceViewMeta[] = [
   { value: "notes", label: "笔记", icon: BookOpen },
   { value: "memos", label: "Memo", icon: NotebookPen },
+  { value: "prePost", label: "投前投后", icon: ClipboardCheck },
   { value: "valuation", label: "估值跟踪", icon: Calculator },
   { value: "history", label: "历史变化", icon: History },
   { value: "tracking", label: "追踪提醒", icon: BellRing },
@@ -131,7 +135,7 @@ const SECONDARY_WORKSPACE_VIEWS: WorkspaceViewMeta[] = [
 /** Open beside chat in the side panel (not 研究/资料). */
 const SIDE_PANEL_VIEWS = new Set<WorkspaceView>(["notes", "memos"]);
 /** Take over the main area when selected. */
-const FULL_MAIN_VIEWS = new Set<WorkspaceView>(["valuation", "history", "tracking"]);
+const FULL_MAIN_VIEWS = new Set<WorkspaceView>(["prePost", "valuation", "history", "tracking"]);
 
 export type WorkbenchChromeMode = "tabs" | "ide";
 const WORKBENCH_CHROME_STORAGE_KEY = "omnigent.privateFund.workbenchChrome";
@@ -452,6 +456,7 @@ export function PrivateFundResearchWorkbench({
         sources: t("privateFund.sources"),
         notes: t("privateFund.notes"),
         memos: t("privateFund.memo"),
+        prePost: t("privateFund.prePost"),
         valuation: t("privateFund.valuation"),
         history: t("privateFund.history"),
         tracking: t("privateFund.tracking"),
@@ -841,7 +846,7 @@ export function PrivateFundResearchWorkbench({
       });
       setNotice(t("privateFund.answerNoteSaved", "Saved as an answer note"));
     },
-    [saveInformationMutation],
+    [saveInformationMutation, t],
   );
 
   const toggleContextAsset = useCallback(
@@ -1429,6 +1434,7 @@ export function PrivateFundResearchWorkbench({
       );
     if (workspaceView === "valuation")
       return <PrivateFundValuationTrackingPanel datasetId={datasetId} />;
+    if (workspaceView === "prePost") return <PrivateFundPrePostWorkbench datasetId={datasetId} />;
     if (workspaceView === "tracking") return <PrivateFundTrackingPanel datasetId={datasetId} />;
     return renderLibraryPanel(workspaceView);
   };

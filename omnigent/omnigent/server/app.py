@@ -61,6 +61,9 @@ from omnigent.server.routes.builtin_agents import create_builtin_agents_router
 from omnigent.server.routes.comments import create_comments_router
 from omnigent.server.routes.default_policies import create_default_policies_router
 from omnigent.server.routes.policy_registry import create_policy_registry_router
+from omnigent.server.routes.private_fund_investment_tracking import (
+    create_private_fund_investment_tracking_router,
+)
 from omnigent.server.routes.private_fund_llm_config import (
     create_private_fund_llm_config_router,
 )
@@ -1353,8 +1356,9 @@ def create_app(
         if valuation_worker_enabled:
             from omnigent.server import private_fund_valuation_worker
 
+            workspace = private_fund_valuation_worker._workspace_root()
+
             async def _run_private_fund_valuation_worker() -> None:
-                workspace = private_fund_valuation_worker._workspace_root()
                 poll_seconds = max(
                     1.0,
                     float(_os.environ.get("PRIVATE_FUND_VALUATION_POLL_SECONDS", "5") or 5),
@@ -1373,7 +1377,7 @@ def create_app(
                         )
                     except asyncio.CancelledError:
                         raise
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         _logger.exception("private fund valuation background worker cycle failed")
                     await asyncio.sleep(poll_seconds)
 
@@ -1387,7 +1391,7 @@ def create_app(
                         "requeued %s valuation jobs interrupted by a previous server process",
                         recovered_jobs,
                     )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 _logger.exception("failed to recover interrupted private fund valuation jobs")
             valuation_worker_task = asyncio.create_task(
                 _run_private_fund_valuation_worker(),
@@ -2118,6 +2122,14 @@ def create_app(
         ),
         prefix="/v1",
         tags=["private_fund_pdf"],
+    )
+    app.include_router(
+        create_private_fund_investment_tracking_router(
+            auth_provider=auth_provider,
+            account_store=account_store,
+        ),
+        prefix="/v1",
+        tags=["private_fund_investment_tracking"],
     )
 
     # ── Tunnel lifecycle callbacks (Step 8.5 crash recovery) ───

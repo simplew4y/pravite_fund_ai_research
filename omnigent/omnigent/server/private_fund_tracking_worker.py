@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from omnigent.server import private_fund_tracking
+from omnigent.server import private_fund_investment_tracking, private_fund_tracking
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _PROJECT_SRC = _PROJECT_ROOT / "src"
@@ -98,6 +98,39 @@ def run_cycle(workspace: Path, llm_client: Any | None, *, max_jobs_per_db: int =
     processed = 0
     errors: list[dict[str, str]] = []
     llm_available = llm_client is not None
+    daily_sync_enabled = os.environ.get(
+        "PRIVATE_FUND_INVESTMENT_DAILY_AUTO_SYNC", "1"
+    ).strip().lower() not in {"0", "false", "no", "off"}
+    try:
+        daily_sync_interval = max(
+            60,
+            int(os.environ.get("PRIVATE_FUND_INVESTMENT_DAILY_SYNC_INTERVAL_SECONDS", "900")),
+        )
+    except ValueError:
+        daily_sync_interval = 900
+    try:
+        daily_no_data_backoff = max(
+            60,
+            int(
+                os.environ.get(
+                    "PRIVATE_FUND_INVESTMENT_DAILY_NO_DATA_BACKOFF_SECONDS", "1800"
+                )
+            ),
+        )
+    except ValueError:
+        daily_no_data_backoff = 1800
+    try:
+        daily_provider_error_backoff = max(
+            60,
+            int(
+                os.environ.get(
+                    "PRIVATE_FUND_INVESTMENT_DAILY_PROVIDER_ERROR_BACKOFF_SECONDS",
+                    "3600",
+                )
+            ),
+        )
+    except ValueError:
+        daily_provider_error_backoff = 3600
     for data_namespace, dataset_id, collection_db in _collection_dbs(workspace):
         try:
             from omnigent.server.private_fund_tenant import bind_tenant_namespace
@@ -105,29 +138,76 @@ def run_cycle(workspace: Path, llm_client: Any | None, *, max_jobs_per_db: int =
             with bind_tenant_namespace(data_namespace):
                 dataset_llm_client = llm_client or _load_llm_client(data_namespace, dataset_id)
                 llm_available = llm_available or dataset_llm_client is not None
-                private_fund_tracking.recover_stale_jobs(collection_db, dataset_id)
-                # Reconcile the current document snapshot every cycle so imports that
-                # bypass the Omnigent HTTP pipeline still emit idempotent ingest jobs.
-                private_fund_tracking.enqueue_current_documents(collection_db, dataset_id)
-                # Extractor upgrades must also rebuild the current Memo baseline;
-                # enqueue_job remains idempotent for an unchanged extractor version.
-                private_fund_tracking.enqueue_current_memo_versions(collection_db, dataset_id)
-                private_fund_tracking.enqueue_scheduled_scan(collection_db, dataset_id)
-                for _ in range(max_jobs_per_db):
-                    result = private_fund_tracking.process_next_job(
-                        collection_db,
-                        dataset_id,
-                        llm_client=dataset_llm_client,
+                try:
+                    private_fund_tracking.recover_stale_jobs(collection_db, dataset_id)
+                    # Reconcile the current document snapshot every cycle so imports that
+                    # bypass the Omnigent HTTP pipeline still emit idempotent ingest jobs.
+                    private_fund_tracking.enqueue_current_documents(collection_db, dataset_id)
+                    # Extractor upgrades must also rebuild the current Memo baseline;
+                    # enqueue_job remains idempotent for an unchanged extractor version.
+                    private_fund_tracking.enqueue_current_memo_versions(
+                        collection_db, dataset_id
                     )
-                    if result is None:
-                        break
-                    processed += 1
-                    _LOGGER.info(
-                        "tracking job %s for %s finished with status=%s",
-                        result.get("job_id"),
+                    private_fund_tracking.enqueue_scheduled_scan(collection_db, dataset_id)
+                    for _ in range(max_jobs_per_db):
+                        result = private_fund_tracking.process_next_job(
+                            collection_db,
+                            dataset_id,
+                            llm_client=dataset_llm_client,
+                        )
+                        if result is None:
+                            break
+                        processed += 1
+                        _LOGGER.info(
+                            "tracking job %s for %s finished with status=%s",
+                            result.get("job_id"),
+                            dataset_id,
+                            result.get("status"),
+                        )
+                except Exception as exc:
+                    _LOGGER.exception(
+                        "document tracking failed for dataset=%s; daily sync will continue",
                         dataset_id,
-                        result.get("status"),
                     )
+                    errors.append(
+                        {
+                            "dataset_id": dataset_id,
+                            "component": "document_tracking",
+                            "error": str(exc),
+                        }
+                    )
+                if daily_sync_enabled:
+                    try:
+                        daily_result = (
+                            private_fund_investment_tracking.sync_enabled_daily_snapshots(
+                                collection_db,
+                                dataset_id,
+                                minimum_interval_seconds=daily_sync_interval,
+                                no_data_backoff_seconds=daily_no_data_backoff,
+                                provider_error_backoff_seconds=(
+                                    daily_provider_error_backoff
+                                ),
+                            )
+                        )
+                        if daily_result is not None:
+                            processed += 1
+                            _LOGGER.info(
+                                "investment daily sync for %s finished with status=%s",
+                                dataset_id,
+                                daily_result.get("summary", {}).get("status"),
+                            )
+                    except Exception as exc:
+                        _LOGGER.exception(
+                            "investment daily sync failed for dataset=%s",
+                            dataset_id,
+                        )
+                        errors.append(
+                            {
+                                "dataset_id": dataset_id,
+                                "component": "investment_daily_sync",
+                                "error": str(exc),
+                            }
+                        )
         except Exception as exc:
             _LOGGER.exception("tracking worker failed for dataset=%s", dataset_id)
             errors.append({"dataset_id": dataset_id, "error": str(exc)})

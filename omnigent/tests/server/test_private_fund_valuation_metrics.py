@@ -87,6 +87,18 @@ class _FakeHttpResponse:
         return self.payload
 
 
+class _FakeIFindClient:
+    def __init__(self, payloads: list[dict[str, Any]]) -> None:
+        self.payloads = list(payloads)
+        self.calls: list[dict[str, Any]] = []
+
+    def post(self, url: str, **kwargs: Any) -> _FakeHttpResponse:
+        self.calls.append({"url": url, **kwargs})
+        if not self.payloads:
+            raise AssertionError("unexpected iFind HTTP call")
+        return _FakeHttpResponse(self.payloads.pop(0))
+
+
 class _FakeEastmoneyClient:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
@@ -632,6 +644,345 @@ def test_free_combo_is_the_free_default_provider(monkeypatch: pytest.MonkeyPatch
         "akshare",
     ]
 
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "errorcode": 0,
+            "errmsg": "success",
+            "tables": [
+                {
+                    "thscode": "300274.SZ",
+                    "time": ["2026-07-17", "2026-07-20"],
+                    "table": {
+                        "open": [9.8, 10.3],
+                        "high": [10.6, 11.0],
+                        "low": [9.7, 10.1],
+                        "close": [10.5, 10.8],
+                        "volume": [1000, 1200],
+                        "amount": [10_500, 12_960],
+                    },
+                }
+            ],
+        },
+        {
+            "errorcode": 0,
+            "errmsg": "success",
+            "time": ["2026-07-17", "2026-07-20"],
+            "indicators": "open,high,low,close,volume,amount",
+            "data": [
+                [9.8, 10.3],
+                [10.6, 11.0],
+                [9.7, 10.1],
+                [10.5, 10.8],
+                [1000, 1200],
+                [10_500, 12_960],
+            ],
+        },
+    ],
+)
+def test_ifind_daily_prices_parse_supported_response_shapes(payload: dict[str, Any]) -> None:
+    client = _FakeIFindClient([payload])
+    provider = metrics.IFindMarketDataProvider(
+        access_token="test-access-token",
+        refresh_token="",
+        http_client=client,
+        request_timeout_seconds=3,
+    )
+
+    result = provider.fetch_daily_prices(
+        ticker="300274.SZ",
+        start_date=date(2026, 7, 1),
+        end_date=date(2026, 7, 20),
+    )
+
+    assert result["provider"] == "ifind"
+    assert result["canonical_ticker"] == "300274.SZ"
+    assert result["bars"] == [
+        {
+            "trade_date": "2026-07-17",
+            "open": 9.8,
+            "high": 10.6,
+            "low": 9.7,
+            "close": 10.5,
+            "volume": 1000.0,
+            "amount": 10_500.0,
+        },
+        {
+            "trade_date": "2026-07-20",
+            "open": 10.3,
+            "high": 11.0,
+            "low": 10.1,
+            "close": 10.8,
+            "volume": 1200.0,
+            "amount": 12_960.0,
+        },
+    ]
+    call = client.calls[0]
+    assert call["url"].endswith("/cmd_history_quotation")
+    assert call["headers"] == {"access_token": "test-access-token"}
+    assert call["json"] == {
+        "codes": "300274.SZ",
+        "indicators": "open,high,low,close,volume,amount",
+        "startdate": "2026-07-01",
+        "enddate": "2026-07-20",
+        "functionpara": {"Interval": "D", "Fill": "Omit", "CPS": "1"},
+    }
+
+
+def test_ifind_refreshes_an_expired_access_token_once() -> None:
+    client = _FakeIFindClient(
+        [
+            {"errorcode": -1303, "errmsg": "access token expired"},
+            {"errorcode": 0, "data": {"access_token": "rotated-test-token"}},
+            {
+                "errorcode": 0,
+                "tables": [
+                    {
+                        "time": ["2026-07-20"],
+                        "table": {"close": [10.8], "amount": [12_960]},
+                    }
+                ],
+            },
+        ]
+    )
+    provider = metrics.IFindMarketDataProvider(
+        access_token="expired-test-token",
+        refresh_token="refresh-test-token",
+        http_client=client,
+    )
+
+    result = provider.fetch_daily_prices(
+        ticker="300274.SZ",
+        start_date=date(2026, 7, 20),
+        end_date=date(2026, 7, 20),
+    )
+
+    assert result["bars"][0]["close"] == pytest.approx(10.8)
+    assert [call["url"].rsplit("/", 1)[-1] for call in client.calls] == [
+        "cmd_history_quotation",
+        "get_access_token",
+        "cmd_history_quotation",
+    ]
+    assert client.calls[1]["headers"] == {"refresh_token": "refresh-test-token"}
+    assert "json" not in client.calls[1]
+    assert client.calls[2]["headers"] == {"access_token": "rotated-test-token"}
+
+
+def test_ifind_redacts_tokens_from_provider_errors() -> None:
+    access_token = "sensitive-access-value"
+    refresh_token = "sensitive-refresh-value"
+    client = _FakeIFindClient(
+        [
+            {
+                "errorcode": -999,
+                "errmsg": (
+                    f"permission denied; access_token={access_token}; "
+                    f"refresh_token={refresh_token}"
+                ),
+            }
+        ]
+    )
+    provider = metrics.IFindMarketDataProvider(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        http_client=client,
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        provider.fetch_daily_prices(
+            ticker="300274.SZ",
+            start_date=date(2026, 7, 20),
+            end_date=date(2026, 7, 20),
+        )
+
+    message = str(exc_info.value)
+    assert access_token not in message
+    assert refresh_token not in message
+    assert message.count("[REDACTED]") == 2
+
+
+def test_ifind_does_not_refresh_again_when_retried_token_is_rejected() -> None:
+    client = _FakeIFindClient(
+        [
+            {"errorcode": -1303, "errmsg": "access token expired"},
+            {"errorcode": 0, "data": {"access_token": "rotated-test-token"}},
+            {"errorcode": -1303, "errmsg": "access token expired"},
+        ]
+    )
+    provider = metrics.IFindMarketDataProvider(
+        access_token="expired-test-token",
+        refresh_token="refresh-test-token",
+        http_client=client,
+    )
+
+    with pytest.raises(RuntimeError, match="remains invalid after one refresh"):
+        provider.fetch_daily_prices(
+            ticker="300274.SZ",
+            start_date=date(2026, 7, 20),
+            end_date=date(2026, 7, 20),
+        )
+
+    assert [call["url"].rsplit("/", 1)[-1] for call in client.calls].count(
+        "get_access_token"
+    ) == 1
+
+
+def test_hybrid_daily_prices_try_ifind_first_and_keep_fallback_diagnostics() -> None:
+    class _RejectedDailySource(_WaterfallSource):
+        def fetch_daily_prices(
+            self, *, ticker: str, start_date: date, end_date: date
+        ) -> dict[str, Any]:
+            del ticker, start_date, end_date
+            raise RuntimeError(f"{self.name} request rejected")
+
+    provider = metrics.FreeComboMarketDataProvider(
+        ifind_provider=_RejectedDailySource("ifind", {}),
+        eastmoney_market_provider=_RejectedDailySource("eastmoney_market", {}),
+        akshare_provider=_WaterfallSource("akshare", {}),
+    )
+
+    result = provider.fetch_daily_prices(
+        ticker="300274.SZ",
+        start_date=date(2026, 7, 20),
+        end_date=date(2026, 7, 20),
+    )
+
+    assert result["provider"] == "free_combo"
+    assert result["bars"][0]["close"] == pytest.approx(10.0)
+    assert [item["provider"] for item in result["provider_attempts"]] == [
+        "ifind",
+        "eastmoney_market",
+        "akshare",
+    ]
+    assert result["provider_attempts"][0]["status"] == "failed"
+    assert result["provider_attempts"][1]["status"] == "failed"
+    assert result["provider_attempts"][2]["status"] == "completed"
+
+
+def test_ifind_mode_without_access_token_is_explicitly_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "ifind")
+    monkeypatch.delenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", raising=False)
+
+    provider = metrics.default_market_data_provider()
+    result = provider.fetch_metrics(company_name="Demo Corp", ticker="300274.SZ")
+
+    assert isinstance(provider, metrics.UnavailableMarketDataProvider)
+    assert provider.name == "ifind"
+    assert result["status"] == "unavailable"
+    assert "PRIVATE_FUND_IFIND_ACCESS_TOKEN" in result["error"]
+
+
+def test_hybrid_mode_enables_ifind_daily_source_when_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "hybrid")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "test-access-token")
+    monkeypatch.delenv("PRIVATE_FUND_MARKET_DATA_API_URL", raising=False)
+
+    provider = metrics.default_market_data_provider()
+
+    assert isinstance(provider, metrics.FreeComboMarketDataProvider)
+    assert isinstance(provider.ifind_provider, metrics.IFindMarketDataProvider)
+
+
+def test_default_market_provider_reuses_identity_for_same_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "ifind")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "identity-test-access-token")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_REFRESH_TOKEN", "identity-test-refresh-token")
+
+    first = metrics.default_market_data_provider()
+    second = metrics.default_market_data_provider()
+
+    assert first is second
+    config_key = metrics._default_market_data_provider_config_key()
+    assert all("identity-test-access-token" not in entry[2] for entry in config_key)
+    assert all("identity-test-refresh-token" not in entry[2] for entry in config_key)
+
+
+def test_default_market_provider_invalidates_when_environment_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "ifind")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "first-config-test-token")
+
+    first = metrics.default_market_data_provider()
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "second-config-test-token")
+    second = metrics.default_market_data_provider()
+
+    assert first is not second
+    assert isinstance(first, metrics.IFindMarketDataProvider)
+    assert isinstance(second, metrics.IFindMarketDataProvider)
+
+
+def test_ifind_refreshed_token_survives_across_default_factory_fetches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _FakeIFindClient(
+        [
+            {"errorcode": -1303, "errmsg": "access token expired"},
+            {"errorcode": 0, "data": {"access_token": "factory-rotated-token"}},
+            {
+                "errorcode": 0,
+                "tables": [{"time": ["2026-07-20"], "table": {"close": [10.8]}}],
+            },
+            {
+                "errorcode": 0,
+                "tables": [{"time": ["2026-07-21"], "table": {"close": [11.0]}}],
+            },
+        ]
+    )
+    monkeypatch.setattr(metrics.httpx, "post", client.post)
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "ifind")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "factory-expired-token")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_REFRESH_TOKEN", "factory-refresh-token")
+
+    first = metrics.default_market_data_provider()
+    first_result = first.fetch_daily_prices(
+        ticker="300274.SZ",
+        start_date=date(2026, 7, 20),
+        end_date=date(2026, 7, 20),
+    )
+    second = metrics.default_market_data_provider()
+    second_result = second.fetch_daily_prices(
+        ticker="300274.SZ",
+        start_date=date(2026, 7, 21),
+        end_date=date(2026, 7, 21),
+    )
+
+    assert first is second
+    assert first_result["bars"][0]["close"] == pytest.approx(10.8)
+    assert second_result["bars"][0]["close"] == pytest.approx(11.0)
+    endpoints = [call["url"].rsplit("/", 1)[-1] for call in client.calls]
+    assert endpoints == [
+        "cmd_history_quotation",
+        "get_access_token",
+        "cmd_history_quotation",
+        "cmd_history_quotation",
+    ]
+    assert endpoints.count("get_access_token") == 1
+    assert client.calls[-1]["headers"] == {"access_token": "factory-rotated-token"}
+
+
+def test_unknown_market_provider_does_not_silently_fall_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "typo-provider")
+
+    provider = metrics.default_market_data_provider()
+    result = provider.fetch_metrics(company_name="Demo Corp", ticker="300274.SZ")
+
+    assert isinstance(provider, metrics.UnavailableMarketDataProvider)
+    assert provider.name == "typo-provider"
+    assert result["status"] == "unavailable"
+    assert result["error"] == "Unknown market data provider: typo-provider."
+
+
 def test_target_price_is_compared_with_valuation_and_latest_closes(tmp_path: Path) -> None:
     database = tmp_path / "collection.sqlite3"
     _create_database(database)
@@ -997,7 +1348,10 @@ def test_free_combo_missing_ticker_is_partial_ready_without_alerts(tmp_path: Pat
     _create_database(database)
     with sqlite3.connect(database) as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute("UPDATE valuation_model_series SET company_ticker='' WHERE series_id='series-1'")
+        conn.execute(
+            "UPDATE valuation_model_series SET company_ticker='' "
+            "WHERE series_id='series-1'"
+        )
         result = metrics.refresh_metric_comparison(
             conn,
             dataset_id="demo",

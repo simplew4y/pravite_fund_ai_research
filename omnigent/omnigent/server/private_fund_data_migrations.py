@@ -22,6 +22,7 @@ from omnigent.product_release import (
     product_version,
 )
 from omnigent.server import (
+    private_fund_investment_tracking,
     private_fund_source_folders,
     private_fund_tracking,
     private_fund_valuation_tracking,
@@ -33,21 +34,20 @@ MIGRATION_COMPONENTS = (
     "document_taxonomy",
     "risk_catalyst_tracking",
     "valuation_tracking",
+    "investment_tracking",
 )
 _BASE_MIGRATION_CHECKSUM = hashlib.sha256(
-    b"private-fund-data-migration:0.1.1:0.2.1:v1"
+    b"private-fund-data-migration:0.1.1:0.2.3:v1"
 ).hexdigest()
 _RISK_CATALYST_RESET_CHECKSUM = hashlib.sha256(
     b"private-fund-data-migration:risk-catalyst:0.1.1:0.2.1:discard-v2"
 ).hexdigest()
-_COMPONENT_CHECKSUMS = {
-    component: (
-        _RISK_CATALYST_RESET_CHECKSUM
-        if component == "risk_catalyst_tracking"
-        else _BASE_MIGRATION_CHECKSUM
-    )
-    for component in MIGRATION_COMPONENTS
-}
+_INVESTMENT_TRACKING_CHECKSUM = hashlib.sha256(
+    b"private-fund-data-migration:investment-tracking:0.2.3:v5-daily-audit"
+).hexdigest()
+_COMPONENT_CHECKSUMS = dict.fromkeys(MIGRATION_COMPONENTS, _BASE_MIGRATION_CHECKSUM)
+_COMPONENT_CHECKSUMS["risk_catalyst_tracking"] = _RISK_CATALYST_RESET_CHECKSUM
+_COMPONENT_CHECKSUMS["investment_tracking"] = _INVESTMENT_TRACKING_CHECKSUM
 _STARTUP_MIGRATION_COMPLETED = False
 
 
@@ -440,6 +440,7 @@ def migrate_collection_database(
             _migrate_source_folders(conn, dataset_id)
             private_fund_tracking.ensure_tracking_schema(conn, dataset_id)
             private_fund_valuation_tracking.ensure_valuation_schema(conn, dataset_id)
+            private_fund_investment_tracking.ensure_investment_tracking_schema(conn)
             should_discard_legacy_tracking = (
                 "risk_catalyst_tracking" in pending
                 and versions["risk_catalyst_tracking"] == legacy_data_baseline()

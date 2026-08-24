@@ -532,18 +532,29 @@ def upsert_manual_metric_override(
 class UnavailableMarketDataProvider:
     name = "unconfigured"
 
+    def __init__(self, *, provider_name: str = "unconfigured", reason: str = "") -> None:
+        self.name = provider_name
+        self.reason = reason
+
     def fetch_metrics(self, *, company_name: str, ticker: str) -> dict[str, Any]:
         del company_name, ticker
         return {
             "provider": self.name,
             "status": "unavailable",
             "as_of": _now_iso(),
-            "error": (
+            "error": self.reason
+            or (
                 "Market data provider is unavailable. The default uses AKShare and Eastmoney; "
                 "PRIVATE_FUND_MARKET_DATA_API_URL may configure a normalized endpoint."
             ),
             "metrics": {},
         }
+
+    def fetch_daily_prices(
+        self, *, ticker: str, start_date: date, end_date: date
+    ) -> dict[str, Any]:
+        del ticker, start_date, end_date
+        raise ValueError(self.reason or "Market data provider is unavailable.")
 
 
 class HttpMarketDataProvider:
@@ -667,6 +678,449 @@ def _normalized_price_bar(row: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+class _IFindAuthenticationError(RuntimeError):
+    """Internal signal that an iFind access token should be refreshed."""
+
+
+def _ifind_error_code(payload: dict[str, Any]) -> int | None:
+    raw_value = payload.get("errorcode", payload.get("errorCode"))
+    if raw_value in (None, ""):
+        return None
+    try:
+        return int(float(str(raw_value).strip()))
+    except (TypeError, ValueError):
+        return None
+
+
+def _ifind_field_name(value: Any) -> str:
+    normalized = _normalize(value).replace(" ", "")
+    aliases = {
+        "time": "trade_date",
+        "date": "trade_date",
+        "tradedate": "trade_date",
+        "datetime": "trade_date",
+        "open": "open",
+        "high": "high",
+        "low": "low",
+        "close": "close",
+        "latest": "close",
+        "volume": "volume",
+        "vol": "volume",
+        "amount": "amount",
+        "turnover": "amount",
+    }
+    return aliases.get(normalized, "")
+
+
+def _ifind_bar_from_record(record: dict[str, Any]) -> dict[str, Any] | None:
+    normalized: dict[str, Any] = {}
+    for raw_key, value in record.items():
+        key = _ifind_field_name(raw_key)
+        if key:
+            normalized[key] = value
+    trade_date = _date_text(normalized.get("trade_date"))
+    close = _safe_float(normalized.get("close"))
+    if not trade_date or close is None:
+        return None
+    return {
+        "trade_date": trade_date,
+        "open": _safe_float(normalized.get("open")),
+        "high": _safe_float(normalized.get("high")),
+        "low": _safe_float(normalized.get("low")),
+        "close": close,
+        "volume": _safe_float(normalized.get("volume")),
+        "amount": _safe_float(normalized.get("amount")),
+    }
+
+
+def _ifind_records_from_columns(
+    columns: dict[str, Any], *, inherited_times: Any = None
+) -> list[dict[str, Any]]:
+    times = columns.get("time", columns.get("date", columns.get("trade_date")))
+    if times in (None, ""):
+        times = inherited_times
+    if not isinstance(times, (list, tuple)):
+        times = [times] if times not in (None, "") else []
+    records: list[dict[str, Any]] = []
+    for index, trade_date in enumerate(times):
+        record: dict[str, Any] = {"trade_date": trade_date}
+        for raw_key, values in columns.items():
+            key = _ifind_field_name(raw_key)
+            if not key or key == "trade_date":
+                continue
+            if isinstance(values, (list, tuple)):
+                if index < len(values):
+                    record[key] = values[index]
+            elif len(times) == 1:
+                record[key] = values
+        records.append(record)
+    return records
+
+
+def _ifind_records_from_matrix(
+    *, data: Any, times: Any, indicators: Any
+) -> list[dict[str, Any]]:
+    if isinstance(times, str):
+        times = [times]
+    if isinstance(indicators, str):
+        indicators = [
+            value.strip()
+            for value in re.split(r"[,;]", indicators)
+            if value.strip()
+        ]
+    if not isinstance(times, (list, tuple)) or not isinstance(indicators, (list, tuple)):
+        return []
+    names = [str(value) for value in indicators]
+    if isinstance(data, dict):
+        return _ifind_records_from_columns(data, inherited_times=times)
+    if not isinstance(data, (list, tuple)):
+        return []
+    if data and all(isinstance(item, dict) for item in data):
+        return [dict(item) for item in data]
+
+    records = [{"trade_date": trade_date} for trade_date in times]
+    # iFind clients commonly expose either time-major rows or indicator-major
+    # columns.  The non-square dimensions make the layout unambiguous.
+    if len(data) == len(times) and all(isinstance(item, (list, tuple)) for item in data):
+        for row_index, values in enumerate(data):
+            for column_index, name in enumerate(names):
+                if column_index < len(values):
+                    records[row_index][name] = values[column_index]
+        return records
+    if len(data) == len(names) and all(isinstance(item, (list, tuple)) for item in data):
+        for column_index, values in enumerate(data):
+            for row_index, value in enumerate(values):
+                if row_index < len(records):
+                    records[row_index][names[column_index]] = value
+        return records
+    if len(data) == len(times) * len(names) and not any(
+        isinstance(item, (dict, list, tuple)) for item in data
+    ):
+        for row_index in range(len(times)):
+            for column_index, name in enumerate(names):
+                records[row_index][name] = data[row_index * len(names) + column_index]
+        return records
+    return []
+
+
+def _ifind_records_from_container(container: Any) -> list[dict[str, Any]]:
+    if isinstance(container, list):
+        if all(isinstance(item, dict) for item in container):
+            records: list[dict[str, Any]] = []
+            for item in container:
+                item_records = _ifind_records_from_container(item)
+                records.extend(item_records or [dict(item)])
+            return records
+        return []
+    if not isinstance(container, dict):
+        return []
+
+    times = container.get("time", container.get("date", container.get("trade_date")))
+    table = container.get("table")
+    if isinstance(table, dict):
+        return _ifind_records_from_columns(table, inherited_times=times)
+    if isinstance(table, list) and all(isinstance(item, dict) for item in table):
+        return [dict(item) for item in table]
+
+    indicators = container.get("indicators")
+    data = container.get("data")
+    if isinstance(indicators, dict):
+        return _ifind_records_from_columns(indicators, inherited_times=times)
+    if indicators is not None and data is not None:
+        records = _ifind_records_from_matrix(data=data, times=times, indicators=indicators)
+        if records:
+            return records
+
+    direct_columns = {
+        key: value
+        for key, value in container.items()
+        if _ifind_field_name(key)
+    }
+    if direct_columns and times not in (None, ""):
+        return _ifind_records_from_columns(direct_columns, inherited_times=times)
+    if data is not None and data is not container:
+        return _ifind_records_from_container(data)
+    return []
+
+
+def _ifind_price_bars(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    tables = payload.get("tables")
+    if tables is not None:
+        records.extend(_ifind_records_from_container(tables))
+    if not records:
+        records.extend(_ifind_records_from_container(payload))
+    if not records and payload.get("data") is not None:
+        records.extend(_ifind_records_from_container(payload.get("data")))
+
+    by_date: dict[str, dict[str, Any]] = {}
+    for record in records:
+        bar = _ifind_bar_from_record(record)
+        if bar is not None:
+            by_date[str(bar["trade_date"])] = bar
+    return [by_date[key] for key in sorted(by_date)]
+
+
+class IFindMarketDataProvider:
+    """Licensed iFind daily quotation adapter with one-shot token refresh."""
+
+    name = "ifind"
+    default_base_url = "https://quantapi.51ifind.com/api/v1"
+    _auth_error_codes = frozenset({-1300, -1301, -1302, -1303, -1304, -1305, -1306})
+
+    def __init__(
+        self,
+        *,
+        access_token: str | None = None,
+        refresh_token: str | None = None,
+        base_url: str | None = None,
+        http_client: Any | None = None,
+        request_timeout_seconds: float | None = None,
+    ) -> None:
+        self._access_token = (
+            os.environ.get("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "")
+            if access_token is None
+            else access_token
+        ).strip()
+        self._refresh_token = (
+            os.environ.get("PRIVATE_FUND_IFIND_REFRESH_TOKEN", "")
+            if refresh_token is None
+            else refresh_token
+        ).strip()
+        configured_base_url = (
+            os.environ.get("PRIVATE_FUND_IFIND_BASE_URL", self.default_base_url)
+            if base_url is None
+            else base_url
+        )
+        self.base_url = str(configured_base_url or self.default_base_url).strip().rstrip("/")
+        self._http_client = http_client
+        self.request_timeout_seconds = float(
+            request_timeout_seconds
+            if request_timeout_seconds is not None
+            else _market_source_timeout_for(self.name)
+        )
+        self._refresh_lock = threading.Lock()
+
+    @property
+    def configured(self) -> bool:
+        return bool(self._access_token)
+
+    def _safe_message(self, value: Any) -> str:
+        message = str(value or "").strip()
+        for secret in (self._access_token, self._refresh_token):
+            if secret:
+                message = message.replace(secret, "[REDACTED]")
+        return re.sub(
+            r"(?i)((?:access|refresh)[_ -]?token)\s*[:=]\s*[^,;\s]+",
+            r"\1=[REDACTED]",
+            message,
+        )[:500]
+
+    def _post(
+        self,
+        path: str,
+        *,
+        headers: dict[str, str],
+        body: dict[str, Any] | None = None,
+    ) -> Any:
+        url = f"{self.base_url}/{path.lstrip('/')}"
+        kwargs: dict[str, Any] = {
+            "headers": headers,
+            "timeout": self.request_timeout_seconds,
+        }
+        if body is not None:
+            kwargs["json"] = body
+        if self._http_client is not None:
+            return self._http_client.post(url, **kwargs)
+        return httpx.post(
+            url,
+            **kwargs,
+            follow_redirects=True,
+            trust_env=_market_data_trust_env_proxy(),
+        )
+
+    def _response_payload(self, response: Any, *, operation: str) -> dict[str, Any]:
+        status_code = getattr(response, "status_code", None)
+        try:
+            response.raise_for_status()
+        except Exception:  # noqa: BLE001 - never propagate a response that could expose headers
+            if status_code in {401, 403}:
+                raise _IFindAuthenticationError("iFind access token was rejected.") from None
+            raise RuntimeError(f"iFind {operation} HTTP request failed.") from None
+        try:
+            payload = response.json()
+        except Exception:  # noqa: BLE001 - normalize third-party client JSON errors
+            raise RuntimeError(f"iFind {operation} returned invalid JSON.") from None
+        if not isinstance(payload, dict):
+            raise RuntimeError(f"iFind {operation} returned a non-object payload.")
+        return payload
+
+    def _is_auth_error(self, *, code: int | None, message: str) -> bool:
+        if code in self._auth_error_codes:
+            return True
+        normalized = _normalize(message)
+        token_related = any(
+            marker in normalized
+            for marker in ("access token", "accesstoken", "token", "令牌", "认证", "登录")
+        )
+        invalid = any(
+            marker in normalized
+            for marker in ("expired", "invalid", "unauthorized", "过期", "失效", "无效")
+        )
+        return token_related and invalid
+
+    def _history_once(self, body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            response = self._post(
+                "/cmd_history_quotation",
+                headers={"access_token": self._access_token},
+                body=body,
+            )
+        except Exception:  # noqa: BLE001 - third-party exceptions may retain request headers
+            raise RuntimeError("iFind history quotation HTTP request failed.") from None
+        payload = self._response_payload(response, operation="history quotation")
+        code = _ifind_error_code(payload)
+        if code is None:
+            raise RuntimeError("iFind history quotation omitted errorcode.")
+        if code != 0:
+            raw_message = payload.get(
+                "errmsg", payload.get("message", "request was rejected")
+            )
+            message = self._safe_message(raw_message)
+            if self._is_auth_error(code=code, message=str(raw_message or "")):
+                raise _IFindAuthenticationError("iFind access token is invalid or expired.")
+            raise RuntimeError(
+                f"iFind history quotation failed (errorcode {code}): {message or 'unknown error'}"
+            )
+        return payload
+
+    def _refresh_access_token(self) -> None:
+        if not self._refresh_token:
+            raise RuntimeError(
+                "iFind access token is invalid or expired; no refresh token is configured."
+            )
+        try:
+            response = self._post(
+                "/get_access_token",
+                headers={"refresh_token": self._refresh_token},
+            )
+        except Exception:  # noqa: BLE001 - third-party exceptions may retain request headers
+            raise RuntimeError("iFind token refresh HTTP request failed.") from None
+        payload = self._response_payload(response, operation="token refresh")
+        code = _ifind_error_code(payload)
+        if code not in (None, 0):
+            message = self._safe_message(
+                payload.get("errmsg", payload.get("message", "request was rejected"))
+            )
+            raise RuntimeError(
+                f"iFind token refresh failed (errorcode {code}): {message or 'unknown error'}"
+            )
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        new_access_token = str(
+            data.get("access_token", payload.get("access_token", ""))
+        ).strip()
+        if not new_access_token:
+            raise RuntimeError("iFind token refresh returned no access token.")
+        self._access_token = new_access_token
+
+    def fetch_daily_prices(
+        self, *, ticker: str, start_date: date, end_date: date
+    ) -> dict[str, Any]:
+        if not self.configured:
+            raise ValueError(
+                "iFind market data is unavailable: "
+                "PRIVATE_FUND_IFIND_ACCESS_TOKEN is not configured."
+            )
+        identity = _security_identity(ticker)
+        provider_ticker = (
+            f"{identity.provider_symbol}.HK"
+            if identity.market == "hk"
+            else identity.canonical_ticker
+        )
+        body = {
+            "codes": provider_ticker,
+            "indicators": "open,high,low,close,volume,amount",
+            "startdate": start_date.isoformat(),
+            "enddate": end_date.isoformat(),
+            "functionpara": {"Interval": "D", "Fill": "Omit", "CPS": "1"},
+        }
+        token_before_request = self._access_token
+        try:
+            payload = self._history_once(body)
+        except _IFindAuthenticationError:
+            if not self._refresh_token:
+                raise RuntimeError(
+                    "iFind access token is invalid or expired; no refresh token is configured."
+                ) from None
+            with self._refresh_lock:
+                if self._access_token == token_before_request:
+                    self._refresh_access_token()
+            try:
+                payload = self._history_once(body)
+            except _IFindAuthenticationError:
+                raise RuntimeError(
+                    "iFind access token remains invalid after one refresh."
+                ) from None
+
+        bars = [
+            bar
+            for bar in _ifind_price_bars(payload)
+            if start_date.isoformat() <= str(bar["trade_date"]) <= end_date.isoformat()
+        ]
+        return {
+            "provider": self.name,
+            "provider_symbol": provider_ticker,
+            "canonical_ticker": identity.canonical_ticker,
+            "exchange": identity.exchange,
+            "currency": identity.currency,
+            "adjustment": "raw",
+            "source": "iFind historical quotation",
+            "bars": bars,
+        }
+
+    def fetch_metrics(self, *, company_name: str, ticker: str) -> dict[str, Any]:
+        del company_name
+        if not self.configured:
+            return {
+                "provider": self.name,
+                "status": "unavailable",
+                "as_of": _now_iso(),
+                "ticker": ticker,
+                "metrics": {},
+                "error": "iFind access token is not configured.",
+            }
+        end = date.today()
+        prices = self.fetch_daily_prices(
+            ticker=ticker,
+            start_date=end - timedelta(days=70),
+            end_date=end,
+        )
+        selected = [
+            bar for bar in reversed(prices["bars"]) if bar.get("amount") is not None
+        ][:20]
+        metrics: dict[str, Any] = {}
+        if len(selected) == 20:
+            metrics["avg_turnover_amount_20d"] = {
+                "value": sum(float(bar["amount"]) for bar in selected) / 20.0,
+                "period": f"20D@{selected[0]['trade_date']}",
+                "unit": "currency",
+                "source": prices["source"],
+                "observed_at": selected[0]["trade_date"],
+            }
+        return {
+            "provider": self.name,
+            "status": "completed" if metrics else "unavailable",
+            "as_of": _now_iso(),
+            "ticker": prices["canonical_ticker"],
+            "metrics": metrics,
+            "error": "" if metrics else "iFind returned fewer than 20 complete trading sessions.",
+        }
+
+
+# Keep the alternate spelling available for callers that use normal title casing.
+IfindMarketDataProvider = IFindMarketDataProvider
+
+
 class EastmoneyFinancialMarketDataProvider:
     """A-share quarterly financial metrics from Eastmoney's public F10 feed."""
 
@@ -715,7 +1169,11 @@ class EastmoneyFinancialMarketDataProvider:
         }
         url = "https://datacenter.eastmoney.com/securities/api/data/v1/get"
         if self._http_client is not None:
-            response = self._http_client.get(url, params=params, timeout=self.request_timeout_seconds)
+            response = self._http_client.get(
+                url,
+                params=params,
+                timeout=self.request_timeout_seconds,
+            )
         else:
             response = httpx.get(
                 url,
@@ -726,7 +1184,11 @@ class EastmoneyFinancialMarketDataProvider:
             )
         response.raise_for_status()
         payload = response.json()
-        records = ((payload.get("result") or {}).get("data") or []) if isinstance(payload, dict) else []
+        records = (
+            ((payload.get("result") or {}).get("data") or [])
+            if isinstance(payload, dict)
+            else []
+        )
         if not isinstance(records, list):
             raise RuntimeError("Eastmoney financial response did not contain records")
         return [row for row in records if isinstance(row, dict)]
@@ -751,7 +1213,11 @@ class EastmoneyFinancialMarketDataProvider:
         }
         url = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
         if self._http_client is not None:
-            response = self._http_client.get(url, params=params, timeout=self.request_timeout_seconds)
+            response = self._http_client.get(
+                url,
+                params=params,
+                timeout=self.request_timeout_seconds,
+            )
         else:
             response = httpx.get(
                 url,
@@ -852,8 +1318,20 @@ class EastmoneyFinancialMarketDataProvider:
             )
             if net_profit_yoy is None:
                 net_profit_yoy = _growth(
-                    value(key, "PARENT_NETPROFIT", "PARENT_NET_PROFIT", "NETPROFIT", "NET_PROFIT"),
-                    value((key[0] - 1, key[1]), "PARENT_NETPROFIT", "PARENT_NET_PROFIT", "NETPROFIT", "NET_PROFIT"),
+                    value(
+                        key,
+                        "PARENT_NETPROFIT",
+                        "PARENT_NET_PROFIT",
+                        "NETPROFIT",
+                        "NET_PROFIT",
+                    ),
+                    value(
+                        (key[0] - 1, key[1]),
+                        "PARENT_NETPROFIT",
+                        "PARENT_NET_PROFIT",
+                        "NETPROFIT",
+                        "NET_PROFIT",
+                    ),
                 )
             if net_profit_yoy is not None:
                 values["quarter_net_profit_yoy"] = {
@@ -924,13 +1402,37 @@ class EastmoneyFinancialMarketDataProvider:
             )
             if current_revenue_yoy is None:
                 current_revenue_yoy = _growth(
-                    value(key, "TOTAL_OPERATE_INCOME", "TOTALOPERATEINCOME", "OPERATE_INCOME", "OPERATE_REVENUE"),
-                    value((key[0] - 1, key[1]), "TOTAL_OPERATE_INCOME", "TOTALOPERATEINCOME", "OPERATE_INCOME", "OPERATE_REVENUE"),
+                    value(
+                        key,
+                        "TOTAL_OPERATE_INCOME",
+                        "TOTALOPERATEINCOME",
+                        "OPERATE_INCOME",
+                        "OPERATE_REVENUE",
+                    ),
+                    value(
+                        (key[0] - 1, key[1]),
+                        "TOTAL_OPERATE_INCOME",
+                        "TOTALOPERATEINCOME",
+                        "OPERATE_INCOME",
+                        "OPERATE_REVENUE",
+                    ),
                 )
             if prior_revenue_yoy is None:
                 prior_revenue_yoy = _growth(
-                    value(prior, "TOTAL_OPERATE_INCOME", "TOTALOPERATEINCOME", "OPERATE_INCOME", "OPERATE_REVENUE"),
-                    value((prior[0] - 1, prior[1]), "TOTAL_OPERATE_INCOME", "TOTALOPERATEINCOME", "OPERATE_INCOME", "OPERATE_REVENUE"),
+                    value(
+                        prior,
+                        "TOTAL_OPERATE_INCOME",
+                        "TOTALOPERATEINCOME",
+                        "OPERATE_INCOME",
+                        "OPERATE_REVENUE",
+                    ),
+                    value(
+                        (prior[0] - 1, prior[1]),
+                        "TOTAL_OPERATE_INCOME",
+                        "TOTALOPERATEINCOME",
+                        "OPERATE_INCOME",
+                        "OPERATE_REVENUE",
+                    ),
                 )
             if current_revenue_yoy is not None and prior_revenue_yoy is not None:
                 values["quarter_revenue_growth_qoq"] = {
@@ -969,7 +1471,10 @@ class EastmoneyFinancialMarketDataProvider:
             "error": (
                 ""
                 if metrics
-                else "Eastmoney returned no usable quarterly net-profit, gross-margin, or revenue-growth fields."
+                else (
+                    "Eastmoney returned no usable quarterly net-profit, gross-margin, "
+                    "or revenue-growth fields."
+                )
             ),
         }
 
@@ -979,7 +1484,10 @@ class EastmoneyMarketDataProvider:
 
     name = "eastmoney_market"
 
-    def __init__(self, financial_provider: EastmoneyFinancialMarketDataProvider | None = None) -> None:
+    def __init__(
+        self,
+        financial_provider: EastmoneyFinancialMarketDataProvider | None = None,
+    ) -> None:
         self._financial_provider = financial_provider or EastmoneyFinancialMarketDataProvider()
 
     def fetch_daily_prices(
@@ -1016,7 +1524,11 @@ class EastmoneyMarketDataProvider:
             "as_of": _now_iso(),
             "ticker": prices["canonical_ticker"],
             "metrics": metrics,
-            "error": "" if metrics else "Eastmoney daily K-line did not return 20 complete trading sessions.",
+            "error": (
+                ""
+                if metrics
+                else "Eastmoney daily K-line did not return 20 complete trading sessions."
+            ),
         }
 
 
@@ -1107,7 +1619,9 @@ class TencentHkMarketDataProvider:
                     "low": _safe_float(row[4]),
                     "volume": volume,
                     "amount": exact_amount if is_exact_amount else close * volume,
-                    "amount_quality": "exact_quote" if is_exact_amount else "estimated_close_x_volume",
+                    "amount_quality": (
+                        "exact_quote" if is_exact_amount else "estimated_close_x_volume"
+                    ),
                 }
             )
         bars.sort(key=lambda item: str(item["trade_date"]))
@@ -1145,7 +1659,10 @@ class TencentHkMarketDataProvider:
                     "estimated_days": sum(
                         1 for bar in selected if bar.get("amount_quality") != "exact_quote"
                     ),
-                    "method": "Tencent K-line close multiplied by volume; latest quote amount used when available.",
+                    "method": (
+                        "Tencent K-line close multiplied by volume; latest quote amount "
+                        "used when available."
+                    ),
                 },
             }
         return {
@@ -1356,6 +1873,7 @@ class FreeComboMarketDataProvider:
         tencent_hk_provider: MarketDataProvider | None = None,
         akshare_provider: MarketDataProvider | None = None,
         consensus_provider: MarketDataProvider | None = None,
+        ifind_provider: MarketDataProvider | None = None,
     ) -> None:
         self.eastmoney_financial_provider = (
             eastmoney_financial_provider or EastmoneyFinancialMarketDataProvider()
@@ -1365,6 +1883,11 @@ class FreeComboMarketDataProvider:
         )
         self.tencent_hk_provider = tencent_hk_provider or TencentHkMarketDataProvider()
         self.akshare_provider = akshare_provider or AkshareMarketDataProvider()
+        self.ifind_provider = ifind_provider
+        if self.ifind_provider is None and os.environ.get(
+            "PRIVATE_FUND_IFIND_ACCESS_TOKEN", ""
+        ).strip():
+            self.ifind_provider = IFindMarketDataProvider()
         self.consensus_provider = consensus_provider
         if self.consensus_provider is None:
             consensus_url = os.environ.get("PRIVATE_FUND_CONSENSUS_API_URL", "").strip()
@@ -1454,8 +1977,9 @@ class FreeComboMarketDataProvider:
                             "status": "skipped",
                             "fields_found": [],
                             "error_message": (
-                                "Higher-priority HK source supplied the available free market metric; "
-                                "remaining quarterly and consensus metrics require a financial source."
+                                "Higher-priority HK source supplied the available free "
+                                "market metric; remaining quarterly and consensus metrics "
+                                "require a financial source."
                                 if hk_market_metric_ready
                                 else "Higher-priority sources already supplied all free metrics."
                             ),
@@ -1469,7 +1993,10 @@ class FreeComboMarketDataProvider:
             error = ""
             try:
                 payload = _call_market_source_with_timeout(
-                    lambda: provider.fetch_metrics(company_name=company_name, ticker=ticker),
+                    lambda provider=provider: provider.fetch_metrics(
+                        company_name=company_name,
+                        ticker=ticker,
+                    ),
                     source_name=provider_name,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -1485,7 +2012,11 @@ class FreeComboMarketDataProvider:
             if not isinstance(payload, dict):
                 continue
             raw_payloads[str(payload.get("provider") or provider_name)] = payload
-            source_metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
+            source_metrics = (
+                payload.get("metrics")
+                if isinstance(payload.get("metrics"), dict)
+                else {}
+            )
             for key in METRIC_KEYS:
                 if key not in metrics_payload and isinstance(source_metrics.get(key), dict):
                     metrics_payload[key] = source_metrics[key]
@@ -1528,9 +2059,16 @@ class FreeComboMarketDataProvider:
             if compared_count
             else "unavailable"
         )
-        errors = [str(item.get("error_message") or "") for item in attempts if item.get("error_message")]
+        errors = [
+            str(item.get("error_message") or "")
+            for item in attempts
+            if item.get("error_message")
+        ]
         if "forward_pe" in missing:
-            errors.append("Forward PE requires a licensed consensus source (Wind, Choice, iFinD, or configured consensus API); TTM PE was not substituted.")
+            errors.append(
+                "Forward PE requires a licensed consensus source (Wind, Choice, iFinD, "
+                "or configured consensus API); TTM PE was not substituted."
+            )
         return {
             "provider": self.name,
             "status": status,
@@ -1553,9 +2091,11 @@ class FreeComboMarketDataProvider:
             identity = _security_identity(ticker)
         except ValueError:
             identity = None
+        if self.ifind_provider is not None:
+            providers.append(self.ifind_provider)
         if identity is not None and identity.market == "a_share":
-            providers.append(self.akshare_provider)
             providers.append(self.eastmoney_market_provider)
+            providers.append(self.akshare_provider)
         elif identity is not None:
             providers.append(self.tencent_hk_provider)
             providers.append(self.akshare_provider)
@@ -1564,7 +2104,7 @@ class FreeComboMarketDataProvider:
             started_at = time.monotonic()
             try:
                 payload = _call_market_source_with_timeout(
-                    lambda: provider.fetch_daily_prices(
+                    lambda provider=provider: provider.fetch_daily_prices(
                         ticker=ticker, start_date=start_date, end_date=end_date
                     ),
                     source_name=getattr(provider, "name", type(provider).__name__),
@@ -1583,7 +2123,9 @@ class FreeComboMarketDataProvider:
                 continue
             attempts.append(
                 {
-                    "provider": str(payload.get("provider") or getattr(provider, "name", "unknown")),
+                    "provider": str(
+                        payload.get("provider") or getattr(provider, "name", "unknown")
+                    ),
                     "status": "completed" if payload.get("bars") else "unavailable",
                     "fields_found": ["daily_prices"] if payload.get("bars") else [],
                     "error_message": "" if payload.get("bars") else "No price bars returned.",
@@ -1595,7 +2137,52 @@ class FreeComboMarketDataProvider:
         raise ValueError(last_error or "No free data source returned daily price bars")
 
 
-def default_market_data_provider() -> MarketDataProvider:
+_DEFAULT_MARKET_PROVIDER_ENV_KEYS = (
+    "PRIVATE_FUND_MARKET_DATA_PROVIDER",
+    "PRIVATE_FUND_MARKET_DATA_API_URL",
+    "PRIVATE_FUND_MARKET_DATA_API_TOKEN",
+    "PRIVATE_FUND_MARKET_SOURCE_TIMEOUT_SECONDS",
+    "PRIVATE_FUND_MARKET_TRUST_ENV_PROXY",
+    "PRIVATE_FUND_CONSENSUS_API_URL",
+    "PRIVATE_FUND_CONSENSUS_API_TOKEN",
+    "PRIVATE_FUND_IFIND_BASE_URL",
+    "PRIVATE_FUND_IFIND_ACCESS_TOKEN",
+    "PRIVATE_FUND_IFIND_REFRESH_TOKEN",
+    "PRIVATE_FUND_IFIND_SOURCE_TIMEOUT_SECONDS",
+    "PRIVATE_FUND_EASTMONEY_TIMEOUT_SECONDS",
+    "PRIVATE_FUND_EASTMONEY_FINANCIAL_SOURCE_TIMEOUT_SECONDS",
+    "PRIVATE_FUND_EASTMONEY_MARKET_SOURCE_TIMEOUT_SECONDS",
+    "PRIVATE_FUND_TENCENT_HK_TIMEOUT_SECONDS",
+    "PRIVATE_FUND_TENCENT_HK_SOURCE_TIMEOUT_SECONDS",
+    "PRIVATE_FUND_AKSHARE_SOURCE_TIMEOUT_SECONDS",
+)
+_DEFAULT_MARKET_PROVIDER_SECRET_ENV_KEYS = frozenset(
+    {
+        "PRIVATE_FUND_MARKET_DATA_API_TOKEN",
+        "PRIVATE_FUND_CONSENSUS_API_TOKEN",
+        "PRIVATE_FUND_IFIND_ACCESS_TOKEN",
+        "PRIVATE_FUND_IFIND_REFRESH_TOKEN",
+    }
+)
+_default_market_provider_lock = threading.Lock()
+_default_market_provider_cache_key: tuple[tuple[str, bool, str], ...] | None = None
+_default_market_provider_cache: MarketDataProvider | None = None
+
+
+def _default_market_data_provider_config_key() -> tuple[tuple[str, bool, str], ...]:
+    """Fingerprint provider settings without retaining credential values in the key."""
+
+    entries: list[tuple[str, bool, str]] = []
+    for name in _DEFAULT_MARKET_PROVIDER_ENV_KEYS:
+        is_set = name in os.environ
+        value = os.environ.get(name, "")
+        if name in _DEFAULT_MARKET_PROVIDER_SECRET_ENV_KEYS and value:
+            value = hashlib.sha256(value.encode("utf-8")).hexdigest()
+        entries.append((name, is_set, value))
+    return tuple(entries)
+
+
+def _build_default_market_data_provider() -> MarketDataProvider:
     selected = os.environ.get("PRIVATE_FUND_MARKET_DATA_PROVIDER", "").strip().lower()
     url = os.environ.get("PRIVATE_FUND_MARKET_DATA_API_URL", "").strip()
     if selected in {"http", "api"} or (url and not selected):
@@ -1608,7 +2195,40 @@ def default_market_data_provider() -> MarketDataProvider:
         return UnavailableMarketDataProvider()
     if selected == "akshare":
         return AkshareMarketDataProvider()
-    return FreeComboMarketDataProvider()
+    if selected == "ifind":
+        if not os.environ.get("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "").strip():
+            return UnavailableMarketDataProvider(
+                provider_name="ifind",
+                reason=(
+                    "iFind market data is unavailable: "
+                    "PRIVATE_FUND_IFIND_ACCESS_TOKEN is not configured."
+                ),
+            )
+        return IFindMarketDataProvider()
+    if selected in {"", "hybrid", "free", "free_combo"}:
+        return FreeComboMarketDataProvider()
+    return UnavailableMarketDataProvider(
+        provider_name=selected or "unconfigured",
+        reason=f"Unknown market data provider: {selected}.",
+    )
+
+
+def default_market_data_provider() -> MarketDataProvider:
+    """Reuse a provider until its environment-backed configuration changes."""
+
+    global _default_market_provider_cache, _default_market_provider_cache_key
+
+    config_key = _default_market_data_provider_config_key()
+    with _default_market_provider_lock:
+        if (
+            _default_market_provider_cache is not None
+            and _default_market_provider_cache_key == config_key
+        ):
+            return _default_market_provider_cache
+        provider = _build_default_market_data_provider()
+        _default_market_provider_cache = provider
+        _default_market_provider_cache_key = config_key
+        return provider
 
 
 def _parse_quarter(value: Any) -> tuple[int, int] | None:
@@ -1834,7 +2454,15 @@ def _explicit_five_metric_contract(
             if not any(_normalize(candidate) in name for candidate in candidates):
                 continue
             score = _candidate_score(fact, "direct")
-            if any(term in sheet for term in ("valuation output", "valuation metric", "\u4f30\u503c\u7ed3\u679c", "\u4f30\u503c\u6307\u6807")):
+            if any(
+                term in sheet
+                for term in (
+                    "valuation output",
+                    "valuation metric",
+                    "\u4f30\u503c\u7ed3\u679c",
+                    "\u4f30\u503c\u6307\u6807",
+                )
+            ):
                 score += 4.0
             existing = selected.get(key)
             if existing is None or score > existing[0]:
@@ -2202,7 +2830,9 @@ def _comparison(
             "status": "incomplete",
             "explanation": f"{'、'.join(missing)}暂不可用，未触发预警。",
         }
-    if actual.get("status") == "stale" and bool((actual.get("metadata") or {}).get("stale_fallback")):
+    if actual.get("status") == "stale" and bool(
+        (actual.get("metadata") or {}).get("stale_fallback")
+    ):
         return {
             "model_value": model_value,
             "actual_value": actual_value,
@@ -3674,6 +4304,7 @@ def latest_metric_payload(
         model_version_id=model_version_id,
         snapshot=snapshot,
     )
+    snapshot_columns = set(snapshot.keys()) if snapshot is not None else set()
     return {
         "skill_extraction": skill_payload,
         "market_data": (
@@ -3685,8 +4316,15 @@ def latest_metric_payload(
                 "error_message": snapshot["error_message"] or "",
                 "provider_attempts": provider_attempts,
                 "created_at": snapshot["created_at"],
-                "is_stale": bool(snapshot["is_stale"] if "is_stale" in snapshot.keys() else 0),
-                "identity_snapshot": _decode(snapshot["identity_snapshot_json"] if "identity_snapshot_json" in snapshot.keys() else None, {}),
+                "is_stale": bool(
+                    snapshot["is_stale"] if "is_stale" in snapshot_columns else 0
+                ),
+                "identity_snapshot": _decode(
+                    snapshot["identity_snapshot_json"]
+                    if "identity_snapshot_json" in snapshot_columns
+                    else None,
+                    {},
+                ),
             }
             if snapshot
             else {

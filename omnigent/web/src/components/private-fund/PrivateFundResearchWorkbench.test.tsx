@@ -74,6 +74,9 @@ vi.mock("./PrivateFundTrackingPanel", () => ({
 vi.mock("./PrivateFundValuationTrackingPanel", () => ({
   PrivateFundValuationTrackingPanel: () => <div>估值模型跟踪面板</div>,
 }));
+vi.mock("./pre-post/PrivateFundPrePostWorkbench", () => ({
+  PrivateFundPrePostWorkbench: () => <div>投前投后面板</div>,
+}));
 
 const workflow: PrivateFundResearchWorkflow = {
   workflowId: "wf-agentic",
@@ -475,8 +478,12 @@ describe("PrivateFundResearchWorkbench", () => {
     expect(screen.queryByText("2025 年报.pdf")).toBeNull();
   });
 
-  it("opens valuation, history, and risk tracking as independent workspaces", () => {
+  it("opens pre/post investment, valuation, history, and risk tracking independently", () => {
     renderWorkbench();
+
+    fireEvent.click(screen.getByRole("button", { name: "投前投后" }));
+    expect(screen.getByText("投前投后面板")).toBeInTheDocument();
+    expect(screen.queryByLabelText("真实 AI 对话")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "估值跟踪" }));
     expect(screen.getByText("估值模型跟踪面板")).toBeInTheDocument();
@@ -895,6 +902,7 @@ describe("PrivateFundResearchWorkbench", () => {
     expect(rail.querySelector('[aria-label="研究"]')).toBeNull();
     expect(rail.querySelector('[aria-label="资料"]')).toBeNull();
     expect(rail.querySelector('[aria-label="笔记"]')).not.toBeNull();
+    expect(rail.querySelector('[aria-label="投前投后"]')).not.toBeNull();
     expect(screen.getByTestId("private-fund-ide-side-panel")).toHaveTextContent("笔记");
     expect(screen.getByLabelText("真实 AI 对话")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "资料" }));
