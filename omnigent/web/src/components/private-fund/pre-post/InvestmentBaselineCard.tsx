@@ -22,6 +22,7 @@ import type {
 import { currentAppLocale } from "@/lib/localeFormat";
 import { cn } from "@/lib/utils";
 import { InvestmentEvidenceSummary } from "./InvestmentEvidenceSummary";
+import { InvestmentNumericDetails } from "./InvestmentNumericDetails";
 import { formatInvestmentCandidateValue } from "./InvestmentCandidateReview";
 import {
   investmentFieldDisplayName,
@@ -48,7 +49,7 @@ interface RevisionFieldDiff {
 }
 
 function formatDate(value?: string | null): string {
-  if (!value) return "—";
+  if (!value) return "暂无";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat(currentAppLocale(), {
@@ -466,9 +467,17 @@ export function InvestmentBaselineCard({
                       {t("prePost.baseline.readOnly")}
                     </span>
                   </header>
-                  <p className="mt-4 text-sm font-semibold leading-6 tabular-nums text-[var(--pf-ink)]">
+                  <p
+                    className={cn(
+                      "mt-4 tabular-nums text-[var(--pf-ink)]",
+                      field.valueNumeric !== null && field.valueNumeric !== undefined
+                        ? "font-mono text-xl font-semibold leading-7 tracking-tight"
+                        : "text-xs font-medium leading-5",
+                    )}
+                  >
                     {formatInvestmentCandidateValue(field)}
                   </p>
+                  <InvestmentNumericDetails candidate={field} compact />
                   <div className="mt-3">
                     <InvestmentEvidenceSummary
                       compact

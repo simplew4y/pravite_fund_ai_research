@@ -8,6 +8,7 @@ import type {
 } from "@/lib/privateFundInvestmentApi";
 import { cn } from "@/lib/utils";
 import { InvestmentEvidenceSummary } from "./InvestmentEvidenceSummary";
+import { InvestmentNumericDetails } from "./InvestmentNumericDetails";
 import { buildInvestmentDecisionSlots } from "./investmentDecisionSlots";
 import {
   investmentFieldDisplayName,
@@ -25,7 +26,7 @@ export function formatInvestmentCandidateValue(candidate: PrivateFundInvestmentC
     return `${value}${investmentUnitDisplayName(candidate.unit, candidate.currency)}`;
   }
   if (candidate.valueText?.trim()) return candidate.valueText.trim();
-  return "—";
+  return "暂无";
 }
 
 function statusStyle(status: string): string {
@@ -298,13 +299,22 @@ function DecisionCard({
 
         <div className="mt-4 border-l-2 border-[var(--pf-accent)] pl-3">
           <p className="text-[10px] font-medium text-[var(--pf-ink-secondary)]">{displayName}</p>
-          <p className="mt-1 text-sm font-semibold leading-6 tabular-nums text-[var(--pf-ink)]">
+          <p
+            className={cn(
+              "mt-1 tabular-nums text-[var(--pf-ink)]",
+              candidate.valueNumeric !== null && candidate.valueNumeric !== undefined
+                ? "font-mono text-xl font-semibold leading-7 tracking-tight"
+                : "text-xs font-medium leading-5",
+            )}
+          >
             {formatInvestmentCandidateValue(candidate)}
           </p>
           {contextText ? (
             <p className="mt-1 text-[9px] text-[var(--pf-ink-muted)]">{contextText}</p>
           ) : null}
         </div>
+
+        <InvestmentNumericDetails candidate={candidate} compact />
 
         <div className="mt-4">
           <InvestmentEvidenceSummary compact datasetId={datasetId} evidence={candidate.evidence} />

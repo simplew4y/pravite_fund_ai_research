@@ -166,6 +166,45 @@ describe("PrivateFundPrePostWorkbench", () => {
     ).toBe("目标价");
   });
 
+  it("renders structured valuation numbers ahead of the supporting narrative", () => {
+    const valuationCandidate: PrivateFundInvestmentCandidate = {
+      ...candidate,
+      candidateId: "candidate-valuation",
+      category: "valuation_assumption",
+      fieldKey: "valuation_assumption.fair_value_per_share",
+      fieldName: "每股合理价值",
+      valueType: "number",
+      valueNumeric: 107.32,
+      valueText: null,
+      unit: "CNY/share",
+      reportPeriod: "估值基准日",
+      metadata: {
+        numeric_metrics: [
+          { key: "target_low", label: "目标价下限", value: 100, unit: "CNY/share" },
+          { key: "target_high", label: "目标价上限", value: 121, unit: "CNY/share" },
+          { key: "wacc", label: "WACC", value: 8.2, unit: "%" },
+        ],
+        numeric_summary: "DCF估值，目标价区间为100至121元。",
+      },
+    };
+    vi.mocked(usePrivateFundInvestmentCandidates).mockReturnValue(
+      queryResult([valuationCandidate]) as unknown as ReturnType<
+        typeof usePrivateFundInvestmentCandidates
+      >,
+    );
+
+    renderWorkbench();
+
+    expect(screen.getByText("107.32元/股")).toBeInTheDocument();
+    expect(screen.getByText("目标价下限")).toBeInTheDocument();
+    expect(screen.getByText("100元/股")).toBeInTheDocument();
+    expect(screen.getByText("目标价上限")).toBeInTheDocument();
+    expect(screen.getByText("121元/股")).toBeInTheDocument();
+    expect(screen.getByText("WACC")).toBeInTheDocument();
+    expect(screen.getByText("8.2%")).toBeInTheDocument();
+    expect(screen.getByText("DCF估值，目标价区间为100至121元。")).toBeInTheDocument();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     targetMutateAsync.mockResolvedValue(target);

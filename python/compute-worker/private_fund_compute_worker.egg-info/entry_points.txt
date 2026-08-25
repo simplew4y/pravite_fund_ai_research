@@ -1,0 +1,2 @@
+[console_scripts]
+private-fund-compute-worker = compute_worker.cli:main
