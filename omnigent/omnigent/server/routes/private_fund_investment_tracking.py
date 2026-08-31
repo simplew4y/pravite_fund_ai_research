@@ -19,6 +19,9 @@ from omnigent.server import (
     private_fund_investment_agent,
 )
 from omnigent.server import (
+    private_fund_investment_portfolio as portfolio_service,
+)
+from omnigent.server import (
     private_fund_investment_tracking as service,
 )
 from omnigent.server.auth import AuthProvider
@@ -216,6 +219,15 @@ def _require_project_collection(dataset_id: str) -> Path:
             status_code=404, detail=f"Private-fund project not found: {dataset_id}"
         )
     return collection_db
+
+
+def _refresh_portfolio_projection(collection_db: Path, dataset_id: str) -> None:
+    """Keep dashboard reads cheap without making project mutations fragile."""
+
+    try:
+        portfolio_service.refresh_project_projection(collection_db, dataset_id)
+    except Exception:
+        _LOGGER.exception("failed to refresh portfolio projection for dataset=%s", dataset_id)
 
 
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
@@ -549,6 +561,30 @@ def create_private_fund_investment_tracking_router(
         dependencies=[Depends(tenant_scope_dependency(auth_provider, account_store))]
     )
 
+    @router.get("/private-fund/investment-portfolio/overview")
+    def get_investment_portfolio_overview() -> dict[str, Any]:
+        try:
+            return portfolio_service.list_portfolio_overview(_dataset_workspace_root())
+        except Exception as exc:
+            raise _domain_http_error(exc) from exc
+
+    @router.get("/private-fund/investment-portfolio/series")
+    def get_investment_portfolio_series(
+        dataset_ids: str = Query(default="", max_length=8_000),
+        window: int = Query(default=30, ge=2, le=90),
+    ) -> dict[str, Any]:
+        selected = [item.strip() for item in dataset_ids.split(",") if item.strip()]
+        if len(selected) > 50:
+            raise HTTPException(status_code=422, detail="At most 50 projects may be compared.")
+        try:
+            return portfolio_service.list_portfolio_series(
+                _dataset_workspace_root(),
+                dataset_ids=selected,
+                window=window,
+            )
+        except Exception as exc:
+            raise _domain_http_error(exc) from exc
+
     @router.get("/private-fund/projects/{dataset_id}/investment-tracking/target")
     def get_investment_target(dataset_id: str) -> dict[str, Any]:
         collection_db = _require_project_collection(dataset_id)
@@ -564,6 +600,7 @@ def create_private_fund_investment_tracking_router(
                     "identity. Confirm the security name and code to continue."
                 ),
             )
+        _refresh_portfolio_projection(collection_db, dataset_id)
         return {"target": _public_target(target)}
 
     @router.put("/private-fund/projects/{dataset_id}/investment-tracking/target")
@@ -585,6 +622,7 @@ def create_private_fund_investment_tracking_router(
             )
         except Exception as exc:
             raise _domain_http_error(exc) from exc
+        _refresh_portfolio_projection(collection_db, dataset_id)
         return {"target": _public_target(target)}
 
     @router.get("/private-fund/projects/{dataset_id}/investment-tracking/candidates")
@@ -740,6 +778,7 @@ def create_private_fund_investment_tracking_router(
             )
         except Exception as exc:
             raise _domain_http_error(exc) from exc
+        _refresh_portfolio_projection(collection_db, dataset_id)
         return {"baseline": _public_baseline(baseline)}
 
     @router.post(
@@ -763,6 +802,7 @@ def create_private_fund_investment_tracking_router(
             )
         except Exception as exc:
             raise _domain_http_error(exc) from exc
+        _refresh_portfolio_projection(collection_db, dataset_id)
         return {"baseline": _public_baseline(baseline)}
 
     @router.get("/private-fund/projects/{dataset_id}/investment-tracking/baselines/current")
@@ -790,6 +830,7 @@ def create_private_fund_investment_tracking_router(
             settings = service.get_daily_settings(collection_db, dataset_id)
         except Exception as exc:
             raise _domain_http_error(exc) from exc
+        _refresh_portfolio_projection(collection_db, dataset_id)
         return {"settings": settings}
 
     @router.put("/private-fund/projects/{dataset_id}/investment-tracking/daily-settings")
@@ -806,6 +847,7 @@ def create_private_fund_investment_tracking_router(
             )
         except Exception as exc:
             raise _domain_http_error(exc) from exc
+        _refresh_portfolio_projection(collection_db, dataset_id)
         return {"settings": settings}
 
     @router.get("/private-fund/projects/{dataset_id}/investment-tracking/daily-snapshots")
@@ -860,6 +902,7 @@ def create_private_fund_investment_tracking_router(
             )
         except Exception as exc:
             raise _domain_http_error(exc) from exc
+        _refresh_portfolio_projection(collection_db, dataset_id)
         return result
 
     @router.post("/private-fund/projects/{dataset_id}/investment-tracking/post-events/extract")
@@ -947,6 +990,7 @@ def create_private_fund_investment_tracking_router(
             }
         except Exception as exc:
             raise _domain_http_error(exc) from exc
+        _refresh_portfolio_projection(collection_db, dataset_id)
         return {"event": event, "summary": summary}
 
     @router.get("/private-fund/projects/{dataset_id}/investment-tracking/post-events")
@@ -1024,6 +1068,7 @@ def create_private_fund_investment_tracking_router(
             )
         except Exception as exc:
             raise _domain_http_error(exc) from exc
+        _refresh_portfolio_projection(collection_db, dataset_id)
         return {"alert": alert}
 
     @router.post(
@@ -1054,6 +1099,7 @@ def create_private_fund_investment_tracking_router(
             )
         except Exception as exc:
             raise _domain_http_error(exc) from exc
+        _refresh_portfolio_projection(collection_db, dataset_id)
         return {
             "judgment": judgment,
             "event": event,

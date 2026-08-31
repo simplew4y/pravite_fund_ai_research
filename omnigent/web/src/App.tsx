@@ -35,6 +35,11 @@ const InboxPage = lazy(() => import("@/pages/InboxPage").then((m) => ({ default:
 const SettingsPage = lazy(() =>
   import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
 );
+const PrivateFundInvestmentPortfolioPage = lazy(() =>
+  import("@/pages/PrivateFundInvestmentPortfolioPage").then((m) => ({
+    default: m.PrivateFundInvestmentPortfolioPage,
+  })),
+);
 
 interface AppProps {
   /**
@@ -141,6 +146,10 @@ function App({ basename }: AppProps = {}) {
           <Route path={prefix || "/"} element={<ChatPage />} />
           <Route path={`${prefix}/c/:conversationId`} element={<ChatPage />} />
           <Route path={`${prefix}/inbox`} element={<InboxPage />} />
+          <Route
+            path={`${prefix}/investment-portfolio`}
+            element={<PrivateFundInvestmentPortfolioPage />}
+          />
           <Route path={`${prefix}/research-projects`} element={<PrivateFundWorkbenchRedirect />} />
           <Route
             path={`${prefix}/research-projects/:datasetId`}

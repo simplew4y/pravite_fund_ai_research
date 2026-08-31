@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
+  ChartNoAxesCombined,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -986,6 +987,24 @@ export function PrivateFundCorpusSection({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Button
+        type="button"
+        variant={/\/investment-portfolio\/?$/.test(location.pathname) ? "secondary" : "ghost"}
+        data-testid="private-fund-investment-portfolio-button"
+        className="mb-2 h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-2 text-left"
+        onClick={() => navigate("/investment-portfolio")}
+      >
+        <ChartNoAxesCombined className="size-4 shrink-0 text-primary" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-xs font-semibold">
+            {t("investmentPortfolio.title", "投后总览")}
+          </span>
+          <span className="block truncate text-[10px] font-normal text-muted-foreground">
+            {t("investmentPortfolio.sidebarDescription", "查看所有项目的收益、预警与更新状态")}
+          </span>
+        </span>
+      </Button>
 
       <Button
         type="button"

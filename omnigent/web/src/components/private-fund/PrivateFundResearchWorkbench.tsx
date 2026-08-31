@@ -88,6 +88,23 @@ type WorkspaceView =
   | "history"
   | "tracking";
 
+function workspaceViewFromSearch(search: string): WorkspaceView | null {
+  const value = new URLSearchParams(search).get("workspace");
+  if (
+    value === "research" ||
+    value === "sources" ||
+    value === "notes" ||
+    value === "memos" ||
+    value === "prePost" ||
+    value === "valuation" ||
+    value === "history" ||
+    value === "tracking"
+  ) {
+    return value;
+  }
+  return null;
+}
+
 export type PresentationMode = "plain_text" | "table" | "chart";
 export type PrivateFundGenerationMode = PresentationMode | "memo";
 
@@ -214,6 +231,7 @@ export type PrivateFundResearchWorkbenchProps = {
   onGenerateNode?: (prompt: string) => void;
   sidebarOpen?: boolean;
   onOpenSidebar?: () => void;
+  routeSearch?: string;
 };
 
 function cleanText(value: string): string {
@@ -441,8 +459,18 @@ export function PrivateFundResearchWorkbench({
   onGenerateNode,
   sidebarOpen = true,
   onOpenSidebar,
+  routeSearch = "",
 }: PrivateFundResearchWorkbenchProps) {
   const { t } = useTranslation();
+  const requestedWorkspaceView = useMemo(() => workspaceViewFromSearch(routeSearch), [routeSearch]);
+  const requestedInvestmentStage = useMemo(
+    () => (new URLSearchParams(routeSearch).get("stage") === "post" ? "post" : undefined),
+    [routeSearch],
+  );
+  const requestedPostView = useMemo(
+    () => (new URLSearchParams(routeSearch).get("post_view") === "events" ? "events" : "daily"),
+    [routeSearch],
+  );
   void _conversationId;
   const queryClient = useQueryClient();
   const workflowQuery = usePrivateFundWorkflow(datasetId);
@@ -469,11 +497,14 @@ export function PrivateFundResearchWorkbench({
   const [sidePanelAssetId, setSidePanelAssetId] = useState("");
   const [returnToResearchAfterPreview, setReturnToResearchAfterPreview] = useState(false);
   const [, setAssetPanelExpanded] = useState(false);
-  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("research");
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(
+    requestedWorkspaceView ?? "research",
+  );
   const [historySeriesId, setHistorySeriesId] = useState("");
   const [chromeMode, setChromeMode] = useState<WorkbenchChromeMode>(() =>
     typeof window === "undefined" ? "ide" : readChromeMode(),
   );
+  const appliedRouteSearchRef = useRef("");
   const [idePanelWidth, setIdePanelWidth] = useState(() =>
     typeof window === "undefined" ? IDE_PANEL_DEFAULT_WIDTH : readIdePanelWidth(),
   );
@@ -632,6 +663,14 @@ export function PrivateFundResearchWorkbench({
     },
     [chromeMode, sidePanelKind],
   );
+
+  useEffect(() => {
+    if (!requestedWorkspaceView) return;
+    const requestKey = `${datasetId}\u0000${routeSearch}`;
+    if (appliedRouteSearchRef.current === requestKey) return;
+    appliedRouteSearchRef.current = requestKey;
+    selectWorkspaceView(requestedWorkspaceView);
+  }, [datasetId, requestedWorkspaceView, routeSearch, selectWorkspaceView]);
 
   const openMemoHistory = useCallback((seriesId: string) => {
     setHistorySeriesId(seriesId);
@@ -1434,7 +1473,14 @@ export function PrivateFundResearchWorkbench({
       );
     if (workspaceView === "valuation")
       return <PrivateFundValuationTrackingPanel datasetId={datasetId} />;
-    if (workspaceView === "prePost") return <PrivateFundPrePostWorkbench datasetId={datasetId} />;
+    if (workspaceView === "prePost")
+      return (
+        <PrivateFundPrePostWorkbench
+          datasetId={datasetId}
+          initialPostView={requestedPostView}
+          initialStage={requestedInvestmentStage}
+        />
+      );
     if (workspaceView === "tracking") return <PrivateFundTrackingPanel datasetId={datasetId} />;
     return renderLibraryPanel(workspaceView);
   };

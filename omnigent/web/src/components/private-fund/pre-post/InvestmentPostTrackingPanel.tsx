@@ -1003,15 +1003,17 @@ function InvestmentDocumentEventPanel({
 export function InvestmentPostTrackingPanel({
   datasetId,
   baseline,
+  initialView = "daily",
 }: {
   datasetId: string;
   baseline: PrivateFundInvestmentBaseline;
+  initialView?: "daily" | "events";
 }) {
   const { t } = useTranslation();
-  const [activeView, setActiveView] = useState<"daily" | "events">("daily");
+  const [activeView, setActiveView] = useState<"daily" | "events">(initialView);
   const defaultCurrency = baseline.fields.find((field) => field.currency)?.currency ?? null;
 
-  useEffect(() => setActiveView("daily"), [datasetId]);
+  useEffect(() => setActiveView(initialView), [datasetId, initialView]);
 
   return (
     <section aria-label={t("prePost.post.title")} className="space-y-4">

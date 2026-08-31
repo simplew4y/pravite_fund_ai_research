@@ -13,7 +13,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from omnigent.server import private_fund_investment_tracking, private_fund_tracking
+from omnigent.server import (
+    private_fund_investment_portfolio,
+    private_fund_investment_tracking,
+    private_fund_tracking,
+)
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _PROJECT_SRC = _PROJECT_ROOT / "src"
@@ -191,6 +195,16 @@ def run_cycle(workspace: Path, llm_client: Any | None, *, max_jobs_per_db: int =
                         )
                         if daily_result is not None:
                             processed += 1
+                            try:
+                                private_fund_investment_portfolio.refresh_project_projection(
+                                    collection_db,
+                                    dataset_id,
+                                )
+                            except Exception:
+                                _LOGGER.exception(
+                                    "portfolio projection refresh failed for dataset=%s",
+                                    dataset_id,
+                                )
                             _LOGGER.info(
                                 "investment daily sync for %s finished with status=%s",
                                 dataset_id,

@@ -298,6 +298,89 @@ export interface PrivateFundInvestmentDailySyncResult {
   status?: string | null;
 }
 
+export type PrivateFundInvestmentPortfolioAttentionStatus =
+  | "urgent"
+  | "attention"
+  | "normal"
+  | "unconfigured"
+  | "stopped";
+
+export interface PrivateFundInvestmentPortfolioAlert {
+  alertId: string;
+  datasetId: string;
+  projectName: string;
+  sourceType: "daily" | "post_event" | string;
+  severity: string;
+  title: string;
+  summary: string;
+  createdAt?: string | null;
+}
+
+export interface PrivateFundInvestmentPortfolioProject {
+  datasetId: string;
+  projectName: string;
+  projectStatus: string;
+  companyName: string;
+  companyTicker: string;
+  market: string;
+  exchange: string;
+  currency: string;
+  trackingConfigured: boolean;
+  trackingStatus: string;
+  baselineVersionNo: number | null;
+  dailyEnabled: boolean;
+  lastSyncAttemptAt?: string | null;
+  lastSyncStatus: string;
+  latestSnapshot: PrivateFundInvestmentDailySnapshot | null;
+  pendingEventCount: number;
+  latestEventAt?: string | null;
+  newPostAlertCount: number;
+  dailyAlertCount: number;
+  unresolvedAlertCount: number;
+  highestSeverity: string;
+  attentionStatus: PrivateFundInvestmentPortfolioAttentionStatus;
+  attentionReasons: string[];
+  topAlerts: PrivateFundInvestmentPortfolioAlert[];
+  sourceUpdatedAt?: string | null;
+  projectedAt?: string | null;
+  errorMessage: string;
+}
+
+export interface PrivateFundInvestmentPortfolioOverview {
+  summary: {
+    totalProjects: number;
+    trackedProjects: number;
+    attentionProjects: number;
+    unresolvedAlerts: number;
+    dataIssueProjects: number;
+    unconfiguredProjects: number;
+  };
+  currencyBuckets: Array<{
+    currency: string;
+    projectCount: number;
+    marketValue: number;
+    investedAmount: number;
+    unrealizedPnl: number;
+  }>;
+  projects: PrivateFundInvestmentPortfolioProject[];
+  topAlerts: PrivateFundInvestmentPortfolioAlert[];
+  generatedAt?: string | null;
+}
+
+export interface PrivateFundInvestmentPortfolioSeriesPoint {
+  tradeDate: string;
+  close: number | null;
+  positionReturnPct: number | null;
+  status: string;
+}
+
+export interface PrivateFundInvestmentPortfolioSeries {
+  datasetId: string;
+  projectName: string;
+  currency: string;
+  points: PrivateFundInvestmentPortfolioSeriesPoint[];
+}
+
 export interface UpdateInvestmentDailySettingsInput {
   enabled: boolean;
   buyCost: number | null;
@@ -592,6 +675,59 @@ interface InvestmentDailySnapshotWire {
   data_source?: string | null;
   synced_at?: string | null;
   created_at?: string | null;
+}
+
+interface InvestmentPortfolioAlertWire {
+  alert_id?: string;
+  dataset_id?: string;
+  project_name?: string;
+  source_type?: string;
+  severity?: string;
+  title?: string;
+  summary?: string;
+  created_at?: string | null;
+}
+
+interface InvestmentPortfolioProjectWire {
+  dataset_id?: string;
+  project_name?: string;
+  project_status?: string;
+  company_name?: string;
+  company_ticker?: string;
+  market?: string;
+  exchange?: string;
+  currency?: string;
+  tracking_configured?: boolean;
+  tracking_status?: string;
+  baseline_version_no?: number | null;
+  daily_enabled?: boolean;
+  last_sync_attempt_at?: string | null;
+  last_sync_status?: string;
+  latest_snapshot?: InvestmentDailySnapshotWire | null;
+  pending_event_count?: number;
+  latest_event_at?: string | null;
+  new_post_alert_count?: number;
+  daily_alert_count?: number;
+  unresolved_alert_count?: number;
+  highest_severity?: string;
+  attention_status?: string;
+  attention_reasons?: string[];
+  top_alerts?: InvestmentPortfolioAlertWire[];
+  source_updated_at?: string | null;
+  projected_at?: string | null;
+  error_message?: string;
+}
+
+interface InvestmentPortfolioSeriesWire {
+  dataset_id?: string;
+  project_name?: string;
+  currency?: string;
+  points?: Array<{
+    trade_date?: string;
+    close?: number | null;
+    position_return_pct?: number | null;
+    status?: string;
+  }>;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -921,6 +1057,73 @@ function dailySnapshotFromWire(
     source: wire.source ?? wire.data_source ?? null,
     syncedAt: wire.synced_at ?? null,
     createdAt: wire.created_at ?? null,
+  };
+}
+
+function portfolioAttentionStatusFromWire(
+  value: string | undefined,
+): PrivateFundInvestmentPortfolioAttentionStatus {
+  if (value === "urgent" || value === "attention" || value === "normal" || value === "stopped") {
+    return value;
+  }
+  return "unconfigured";
+}
+
+function portfolioAlertFromWire(
+  wire: InvestmentPortfolioAlertWire,
+  defaults: { datasetId?: string; projectName?: string } = {},
+): PrivateFundInvestmentPortfolioAlert {
+  return {
+    alertId: wire.alert_id ?? "",
+    datasetId: wire.dataset_id ?? defaults.datasetId ?? "",
+    projectName: wire.project_name ?? defaults.projectName ?? "",
+    sourceType: wire.source_type ?? "post_event",
+    severity: wire.severity ?? "",
+    title: wire.title ?? "",
+    summary: wire.summary ?? "",
+    createdAt: wire.created_at ?? null,
+  };
+}
+
+function portfolioProjectFromWire(
+  wire: InvestmentPortfolioProjectWire,
+): PrivateFundInvestmentPortfolioProject {
+  const datasetId = wire.dataset_id ?? "";
+  const projectName = wire.project_name ?? datasetId;
+  const latestSnapshot = wire.latest_snapshot;
+  return {
+    datasetId,
+    projectName,
+    projectStatus: wire.project_status ?? "",
+    companyName: wire.company_name ?? "",
+    companyTicker: wire.company_ticker ?? "",
+    market: wire.market ?? "",
+    exchange: wire.exchange ?? "",
+    currency: wire.currency ?? "",
+    trackingConfigured: Boolean(wire.tracking_configured),
+    trackingStatus: wire.tracking_status ?? "",
+    baselineVersionNo: finiteNumber(wire.baseline_version_no),
+    dailyEnabled: Boolean(wire.daily_enabled),
+    lastSyncAttemptAt: wire.last_sync_attempt_at ?? null,
+    lastSyncStatus: wire.last_sync_status ?? "",
+    latestSnapshot:
+      latestSnapshot && isRecord(latestSnapshot)
+        ? dailySnapshotFromWire({ ...latestSnapshot, dataset_id: datasetId })
+        : null,
+    pendingEventCount: wire.pending_event_count ?? 0,
+    latestEventAt: wire.latest_event_at ?? null,
+    newPostAlertCount: wire.new_post_alert_count ?? 0,
+    dailyAlertCount: wire.daily_alert_count ?? 0,
+    unresolvedAlertCount: wire.unresolved_alert_count ?? 0,
+    highestSeverity: wire.highest_severity ?? "",
+    attentionStatus: portfolioAttentionStatusFromWire(wire.attention_status),
+    attentionReasons: Array.isArray(wire.attention_reasons) ? wire.attention_reasons : [],
+    topAlerts: (wire.top_alerts ?? []).map((alert) =>
+      portfolioAlertFromWire(alert, { datasetId, projectName }),
+    ),
+    sourceUpdatedAt: wire.source_updated_at ?? null,
+    projectedAt: wire.projected_at ?? null,
+    errorMessage: wire.error_message ?? "",
   };
 }
 
@@ -1337,4 +1540,69 @@ export async function syncPrivateFundInvestmentDailySnapshot(
     summary,
     status: typeof record.status === "string" ? record.status : summaryStatus,
   };
+}
+
+export async function getPrivateFundInvestmentPortfolioOverview(): Promise<PrivateFundInvestmentPortfolioOverview> {
+  const payload = await jsonOrThrow<unknown>(
+    await authenticatedFetch("/v1/private-fund/investment-portfolio/overview"),
+  );
+  const record = isRecord(payload) ? payload : {};
+  const summary = isRecord(record.summary) ? record.summary : {};
+  const projects = Array.isArray(record.projects)
+    ? (record.projects as InvestmentPortfolioProjectWire[]).map(portfolioProjectFromWire)
+    : [];
+  const topAlerts = Array.isArray(record.top_alerts)
+    ? (record.top_alerts as InvestmentPortfolioAlertWire[]).map((alert) =>
+        portfolioAlertFromWire(alert),
+      )
+    : [];
+  const currencyBuckets = Array.isArray(record.currency_buckets)
+    ? record.currency_buckets.filter(isRecord).map((bucket) => ({
+        currency: typeof bucket.currency === "string" ? bucket.currency : "",
+        projectCount: finiteNumber(bucket.project_count) ?? 0,
+        marketValue: finiteNumber(bucket.market_value) ?? 0,
+        investedAmount: finiteNumber(bucket.invested_amount) ?? 0,
+        unrealizedPnl: finiteNumber(bucket.unrealized_pnl) ?? 0,
+      }))
+    : [];
+  return {
+    summary: {
+      totalProjects: finiteNumber(summary.total_projects) ?? 0,
+      trackedProjects: finiteNumber(summary.tracked_projects) ?? 0,
+      attentionProjects: finiteNumber(summary.attention_projects) ?? 0,
+      unresolvedAlerts: finiteNumber(summary.unresolved_alerts) ?? 0,
+      dataIssueProjects: finiteNumber(summary.data_issue_projects) ?? 0,
+      unconfiguredProjects: finiteNumber(summary.unconfigured_projects) ?? 0,
+    },
+    currencyBuckets,
+    projects,
+    topAlerts,
+    generatedAt: typeof record.generated_at === "string" ? record.generated_at : null,
+  };
+}
+
+export async function getPrivateFundInvestmentPortfolioSeries(
+  datasetIds: string[],
+  window = 30,
+): Promise<PrivateFundInvestmentPortfolioSeries[]> {
+  const params = new URLSearchParams({
+    dataset_ids: datasetIds.join(","),
+    window: String(Math.min(90, Math.max(2, Math.floor(window)))),
+  });
+  const payload = await jsonOrThrow<unknown>(
+    await authenticatedFetch(`/v1/private-fund/investment-portfolio/series?${params}`),
+  );
+  const record = isRecord(payload) ? payload : {};
+  if (!Array.isArray(record.series)) return [];
+  return (record.series as InvestmentPortfolioSeriesWire[]).map((item) => ({
+    datasetId: item.dataset_id ?? "",
+    projectName: item.project_name ?? item.dataset_id ?? "",
+    currency: item.currency ?? "",
+    points: (item.points ?? []).map((point) => ({
+      tradeDate: point.trade_date ?? "",
+      close: finiteNumber(point.close),
+      positionReturnPct: finiteNumber(point.position_return_pct),
+      status: point.status ?? "",
+    })),
+  }));
 }

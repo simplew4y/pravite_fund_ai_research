@@ -371,6 +371,17 @@ describe("Sidebar private fund corpus attachments", () => {
     expect(screen.getByRole("separator", { name: "调整项目栏宽度" })).toBeInTheDocument();
   });
 
+  it("marks the cross-project post-investment overview as the active destination", () => {
+    seedPrivateFundCorpus();
+    mockConversations([]);
+    renderSidebar(true, "/investment-portfolio", null, true);
+
+    expect(screen.getByTestId("private-fund-investment-portfolio-button")).toHaveAttribute(
+      "data-variant",
+      "secondary",
+    );
+  });
+
   it("opens the unified new research project dialog from the left project header", () => {
     seedPrivateFundCorpus();
     mockConversations([]);
