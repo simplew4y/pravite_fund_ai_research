@@ -80,7 +80,15 @@ function revisionErrorKind(error: unknown): "conflict" | "no_changes" | "other" 
   return "other";
 }
 
-export function PrivateFundPrePostWorkbench({ datasetId }: { datasetId: string }) {
+export function PrivateFundPrePostWorkbench({
+  datasetId,
+  initialStage,
+  initialPostView = "daily",
+}: {
+  datasetId: string;
+  initialStage?: InvestmentStage;
+  initialPostView?: "daily" | "events";
+}) {
   const { t } = useTranslation();
   const targetQuery = usePrivateFundInvestmentTarget(datasetId);
   const candidatesQuery = usePrivateFundInvestmentCandidates(datasetId);
@@ -93,7 +101,9 @@ export function PrivateFundPrePostWorkbench({ datasetId }: { datasetId: string }
   const reviseBaselineMutation = useRevisePrivateFundInvestmentBaseline(datasetId);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [changeReason, setChangeReason] = useState("");
-  const [stage, setStage] = useState<InvestmentStage>(baselineQuery.data ? "post" : "pre");
+  const [stage, setStage] = useState<InvestmentStage>(
+    initialStage ?? (baselineQuery.data ? "post" : "pre"),
+  );
   const stageInitializedForDataset = useRef<string | null>(null);
   const preTabRef = useRef<HTMLButtonElement>(null);
   const postTabRef = useRef<HTMLButtonElement>(null);
@@ -128,9 +138,9 @@ export function PrivateFundPrePostWorkbench({ datasetId }: { datasetId: string }
   useEffect(() => {
     if (stageInitializedForDataset.current !== datasetId && !baselineQuery.isLoading) {
       stageInitializedForDataset.current = datasetId;
-      setStage(hasBaseline ? "post" : "pre");
+      setStage(hasBaseline ? (initialStage ?? "post") : "pre");
     }
-  }, [baselineQuery.isLoading, datasetId, hasBaseline]);
+  }, [baselineQuery.isLoading, datasetId, hasBaseline, initialStage]);
 
   useEffect(() => {
     if (!hasBaseline && stage === "post") setStage("pre");
@@ -460,7 +470,11 @@ export function PrivateFundPrePostWorkbench({ datasetId }: { datasetId: string }
           </div>
         ) : baselineQuery.data ? (
           <div aria-labelledby="investment-post-tab" id="investment-post-panel" role="tabpanel">
-            <InvestmentPostTrackingPanel baseline={baselineQuery.data} datasetId={datasetId} />
+            <InvestmentPostTrackingPanel
+              baseline={baselineQuery.data}
+              datasetId={datasetId}
+              initialView={initialPostView}
+            />
           </div>
         ) : null}
       </div>

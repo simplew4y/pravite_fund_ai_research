@@ -344,6 +344,7 @@ function renderShell(path: string) {
                   </>
                 }
               />
+              <Route path="investment-portfolio" element={<div>portfolio</div>} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -458,6 +459,15 @@ describe("AppShell header", () => {
     expect(screen.getByTestId("sidebar")).toHaveAttribute("data-private-fund-workspace", "true");
     expect(screen.getByTestId("sidebar")).toHaveAttribute("data-private-fund-dataset-id", "beta");
     expect(screen.queryByRole("button", { name: /sidebar/i })).toBeNull();
+  });
+
+  it("keeps the private-fund shell active on the cross-project portfolio", () => {
+    mockConversations([]);
+    renderShell("/investment-portfolio");
+
+    expect(screen.getByTestId("app-shell")).toHaveAttribute("data-private-fund-workspace", "true");
+    expect(screen.getByTestId("sidebar")).toHaveAttribute("data-private-fund-workspace", "true");
+    expect(screen.getByTestId("sidebar")).toHaveAttribute("data-private-fund-dataset-id", "");
   });
 
   it("renders the sidebar toggle on all pages", () => {

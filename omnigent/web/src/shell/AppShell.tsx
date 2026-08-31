@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Outlet, useParams, useSearchParams } from "@/lib/routing";
+import { Outlet, useLocation, useParams, useSearchParams } from "@/lib/routing";
 import { useConversations } from "@/hooks/useConversations";
 import { useSessionAgent } from "@/hooks/useAgents";
 import { useApproveHotkey } from "@/hooks/useApproveHotkey";
@@ -127,6 +127,7 @@ export function AppShell() {
   // Read early: the conversationId scopes the per-session workspace state
   // (rail open/width/tab/open files) used throughout this component.
   const { conversationId } = useParams<{ conversationId: string }>();
+  const location = useLocation();
   const [fileViewerCommentsOpen, setFileViewerCommentsOpen] = useState(false);
   const [rightRailTab, setRightRailTab] = useState<RightRailTab>(() =>
     conversationId ? (readSessionWorkspaceState(conversationId).rightRailTab ?? "files") : "files",
@@ -315,7 +316,9 @@ export function AppShell() {
   const isPrivateFundSession = privateFundDatasetId !== null && privateFundDatasetId !== "";
   const privateFundProjectParam = searchParams.get("private_fund_project")?.trim() || null;
   const privateFundWorkspaceDatasetId = privateFundDatasetId ?? privateFundProjectParam;
-  const isPrivateFundWorkspace = isPrivateFundSession || privateFundProjectParam !== null;
+  const isPrivateFundPortfolio = /\/investment-portfolio\/?$/.test(location.pathname);
+  const isPrivateFundWorkspace =
+    isPrivateFundSession || privateFundProjectParam !== null || isPrivateFundPortfolio;
   const { panelWidth: inlinePanelWidth, handleProps: inlinePanelHandleProps } =
     useResizableInlinePanel(
       conversationId ?? null,

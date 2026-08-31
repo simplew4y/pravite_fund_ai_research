@@ -7,6 +7,8 @@ import {
   extractPrivateFundInvestmentCandidates,
   extractPrivateFundInvestmentPostEvent,
   getCurrentPrivateFundInvestmentBaseline,
+  getPrivateFundInvestmentPortfolioOverview,
+  getPrivateFundInvestmentPortfolioSeries,
   getLatestPrivateFundInvestmentDailySnapshot,
   getPrivateFundInvestmentDailySettings,
   getPrivateFundInvestmentMetricLinks,
@@ -752,5 +754,117 @@ describe("private-fund investment tracking API", () => {
     vi.mocked(authenticatedFetch).mockResolvedValueOnce(response({ snapshot: null }));
 
     await expect(getLatestPrivateFundInvestmentDailySnapshot("sungrow")).resolves.toBeNull();
+  });
+
+  it("maps the cross-project portfolio overview and comparison series", async () => {
+    vi.mocked(authenticatedFetch)
+      .mockResolvedValueOnce(
+        response({
+          summary: {
+            total_projects: 2,
+            tracked_projects: 1,
+            attention_projects: 1,
+            unresolved_alerts: 2,
+            data_issue_projects: 0,
+            unconfigured_projects: 1,
+          },
+          currency_buckets: [
+            {
+              currency: "CNY",
+              project_count: 1,
+              market_value: 86400,
+              invested_amount: 72500,
+              unrealized_pnl: 13900,
+            },
+          ],
+          projects: [
+            {
+              dataset_id: "sungrow",
+              project_name: "阳光电源",
+              company_name: "阳光电源",
+              company_ticker: "300274.SZ",
+              market: "A股",
+              currency: "CNY",
+              tracking_configured: true,
+              tracking_status: "active",
+              baseline_version_no: 1,
+              daily_enabled: true,
+              latest_snapshot: {
+                trade_date: "2026-08-21",
+                close: 86.4,
+                change_pct: 2.61,
+                market_value: 86400,
+                position_return_pct: 19.17,
+                status: "alert",
+                currency: "CNY",
+              },
+              unresolved_alert_count: 2,
+              highest_severity: "high",
+              attention_status: "urgent",
+              attention_reasons: ["high_severity_alert"],
+              top_alerts: [],
+            },
+          ],
+          top_alerts: [
+            {
+              alert_id: "alert-1",
+              dataset_id: "sungrow",
+              project_name: "阳光电源",
+              source_type: "daily",
+              severity: "high",
+              title: "单日跌幅触发阈值",
+            },
+          ],
+          generated_at: "2026-08-24T12:00:00Z",
+        }),
+      )
+      .mockResolvedValueOnce(
+        response({
+          series: [
+            {
+              dataset_id: "sungrow",
+              project_name: "阳光电源",
+              currency: "CNY",
+              points: [
+                {
+                  trade_date: "2026-08-21",
+                  close: 86.4,
+                  position_return_pct: 19.17,
+                  status: "alert",
+                },
+              ],
+            },
+          ],
+        }),
+      );
+
+    const overview = await getPrivateFundInvestmentPortfolioOverview();
+    const series = await getPrivateFundInvestmentPortfolioSeries(["sungrow"], 30);
+
+    expect(overview.summary).toEqual({
+      totalProjects: 2,
+      trackedProjects: 1,
+      attentionProjects: 1,
+      unresolvedAlerts: 2,
+      dataIssueProjects: 0,
+      unconfiguredProjects: 1,
+    });
+    expect(overview.projects[0]).toMatchObject({
+      datasetId: "sungrow",
+      attentionStatus: "urgent",
+      latestSnapshot: { close: 86.4, marketValue: 86400 },
+    });
+    expect(overview.topAlerts[0]).toMatchObject({
+      datasetId: "sungrow",
+      sourceType: "daily",
+    });
+    expect(series[0]).toMatchObject({
+      datasetId: "sungrow",
+      points: [{ tradeDate: "2026-08-21", positionReturnPct: 19.17 }],
+    });
+    expect(authenticatedFetch).toHaveBeenNthCalledWith(
+      2,
+      "/v1/private-fund/investment-portfolio/series?dataset_ids=sungrow&window=30",
+    );
   });
 });

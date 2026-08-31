@@ -1355,6 +1355,7 @@ export function ChatPage() {
         datasetId={privateFundLandingDatasetId}
         datasetName={privateFundLandingDatasetId}
         chat={landing}
+        routeSearch={searchParams.toString()}
         sidebarOpen={privateFundShell?.sidebarOpen ?? true}
         onOpenSidebar={privateFundShell?.openSidebar}
       />
@@ -1377,6 +1378,7 @@ export function ChatPage() {
           datasetId={privateFundDatasetId}
           datasetName={privateFundProjectLabel ?? privateFundDatasetId}
           chat={mainAgent}
+          routeSearch={searchParams.toString()}
           hasConversationContext={hasConversationContext}
           recentUserMessages={recentPrivateFundUserMessages}
           recentAssistantMessages={recentPrivateFundAssistantMessages}

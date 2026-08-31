@@ -75,7 +75,17 @@ vi.mock("./PrivateFundValuationTrackingPanel", () => ({
   PrivateFundValuationTrackingPanel: () => <div>估值模型跟踪面板</div>,
 }));
 vi.mock("./pre-post/PrivateFundPrePostWorkbench", () => ({
-  PrivateFundPrePostWorkbench: () => <div>投前投后面板</div>,
+  PrivateFundPrePostWorkbench: ({
+    initialPostView,
+    initialStage,
+  }: {
+    initialPostView?: string;
+    initialStage?: string;
+  }) => (
+    <div data-post-view={initialPostView} data-stage={initialStage}>
+      投前投后面板
+    </div>
+  ),
 }));
 
 const workflow: PrivateFundResearchWorkflow = {
@@ -178,6 +188,7 @@ function renderWorkbench(
     hasConversationContext?: boolean;
     conversationId?: string;
     generationAvailable?: boolean;
+    routeSearch?: string;
   } = {},
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -189,6 +200,7 @@ function renderWorkbench(
         datasetId="阳光电源"
         datasetName="阳光电源"
         hasConversationContext={options.hasConversationContext}
+        routeSearch={options.routeSearch}
         chat={
           <>
             <textarea aria-label="真实 AI 对话" defaultValue="保留的草稿" />
@@ -498,6 +510,16 @@ describe("PrivateFundResearchWorkbench", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "追踪提醒" }));
     expect(screen.getByText("风险催化剂面板")).toBeInTheDocument();
+  });
+
+  it("opens the requested post-investment view from a portfolio deep link", () => {
+    renderWorkbench(vi.fn(), {
+      routeSearch: "workspace=prePost&stage=post&post_view=daily",
+    });
+
+    const panel = screen.getByText("投前投后面板");
+    expect(panel).toHaveAttribute("data-stage", "post");
+    expect(panel).toHaveAttribute("data-post-view", "daily");
   });
 
   it("lets the model choose a self-contained HTML/JS chart from the content", async () => {
