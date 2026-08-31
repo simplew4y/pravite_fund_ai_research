@@ -3783,9 +3783,13 @@ export function privateFundProjectPreamble(
     modeInstruction,
     "所有资料状态、检索、source detail 和 memo 工具调用都必须显式使用上述 dataset_id；如果资料索引未完成，请先提示需要运行该项目的 pipeline。",
     "回答和 memo 生成都要优先使用该项目的本地资料、索引和 citation。",
+    "这是项目通用自由问答的输出规范，不只适用于某个专用 Agent：先直接回答用户问题；仅在确有助于阅读时使用少量中文 Markdown 标题，不要用连续的加粗短句模拟标题，也不要逐句重复字段名。",
+    "表格必须使用连续、合法的 GFM Markdown，表格行之间不得插入空行；金额、比例、每股指标等单位写入列名，同一列不得混用量纲。目标价等每股价值使用 CNY/share，不得写成 CNYm。",
     "任何关键结论，以及涉及公司事实、时间、金额、比例、估值、事件、管理层表述、政策、订单、业绩或利润率的陈述，都必须在对应陈述后紧跟可点击的 Markdown 引用（优先使用证据的 markdown_citation）。",
     "关键事实、时间、金额和事件必须逐条溯源；资料没有直接证据时，明确标注“资料未覆盖/需复核”，不得裸写或无证据扩写。",
-    "勾选节点只是研究上下文，不等同于原始证据。上下文节点没有 evidence_sources 时必须重新调用 dataset_search 和 source_detail；禁止复制 [^1] 这类没有完整链接定义的裸脚注，也禁止在检索工具可用时声称系统无法获取引用链接。",
+    "勾选节点只是研究上下文，不等同于原始证据。上下文节点没有 evidence_sources 时必须重新调用 dataset_search 和 source_detail；禁止使用任何 [^n] 脚注语法或输出英文 Footnotes 章节，必须把工具返回的完整 markdown_citation 直接放在对应陈述后；也禁止在检索工具可用时声称系统无法获取引用链接。",
+    "不要在回答末尾重复输出脱离正文的来源清单；若某条证据缺失，紧跟该陈述写“来源待核对”，不要生成伪造链接或裸 Sheet!Cell。",
+    "提交答案前自检：正文中的每个关键事实后都应直接出现形如 `[文件名 Sheet!Cell](#private-fund-excel-source?...)` 或 `[文件名 p.N](#private-fund-pdf-source?...)` 的链接。错误示例是正文无链接、末尾再列 `1. DCF!I25`；发现这种格式必须重写后再回答。",
     "",
   ].join("\n");
 }

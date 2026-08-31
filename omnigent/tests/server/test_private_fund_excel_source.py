@@ -14,7 +14,11 @@ def _build_excel_source_db(path: Path) -> sqlite3.Row:
             CREATE TABLE documents (
                 doc_id TEXT PRIMARY KEY,
                 original_filename TEXT,
-                stored_path TEXT
+                source_name TEXT,
+                title TEXT,
+                stored_path TEXT,
+                file_type TEXT,
+                deleted_at TEXT
             );
             CREATE TABLE excel_sheets (
                 doc_id TEXT,
@@ -62,8 +66,15 @@ def _build_excel_source_db(path: Path) -> sqlite3.Row:
             """
         )
         conn.execute(
-            "INSERT INTO documents VALUES (?, ?, ?)",
-            ("doc-1", "large-model.xlsx", "/dataset/raw/large-model.xlsx"),
+            "INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, NULL)",
+            (
+                "doc-1",
+                "large-model.xlsx",
+                "large-model.xlsx",
+                "large-model",
+                "/dataset/raw/large-model.xlsx",
+                "xlsx",
+            ),
         )
         conn.execute(
             "INSERT INTO excel_sheets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -186,6 +197,28 @@ def test_empty_excel_source_range_reports_nearby_cells(tmp_path, monkeypatch) ->
     assert payload["cells"] == []
     assert payload["empty_reason"] == "requested_range_empty"
     assert [cell["cell_ref"] for cell in payload["nearby_cells"]] == ["B220"]
+
+
+def test_excel_source_resolves_unique_workbook_from_sheet_locator(tmp_path, monkeypatch) -> None:
+    db_path = tmp_path / "collection.sqlite3"
+    _build_excel_source_db(db_path)
+    monkeypatch.setattr(
+        private_fund_pdf,
+        "_active_collection_db",
+        lambda _dataset_id=None: (db_path, "dataset-1"),
+    )
+
+    payload = private_fund_pdf._excel_workbook_source(
+        None,
+        sheet_name="Supply relation",
+        range_ref="AK213",
+        dataset_id="dataset-1",
+    )
+
+    assert payload["file_name"] == "large-model.xlsx"
+    assert payload["sheet"]["sheet_name"] == "Supply relation"
+    assert payload["range_ref"] == "AK213"
+    assert [cell["cell_ref"] for cell in payload["cells"]] == ["AK213"]
 
 
 def test_dataset_document_lookup_accepts_legacy_excel_type_and_filename_case(

@@ -15,7 +15,7 @@
 
 import { ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useMemo } from "react";
+import { Children, cloneElement, isValidElement, useMemo } from "react";
 import type React from "react";
 import { defaultRemarkPlugins } from "streamdown";
 import remarkBreaks from "remark-breaks";
@@ -153,6 +153,7 @@ function ZoomableMarkdownImage({ src, alt, ...props }: React.ComponentProps<"img
 const PDF_SOURCE_HASH = "#private-fund-pdf-source";
 const EXCEL_SOURCE_HASH = "#private-fund-excel-source";
 const ARTIFACT_SOURCE_HASH = "#private-fund-artifact";
+const MISSING_CITATION_HASH = "#private-fund-missing-citation";
 const PRIVATE_FUND_ARTIFACT_INLINE_CODE_RE =
   /`([^`\n\r]{1,4096}\.(?:md|markdown|html|pdf|txt|csv|json))`/giu;
 const BRACKETED_PDF_FILE_PAGE_CITATION_RE =
@@ -175,6 +176,12 @@ const CODED_DOCUMENT_FILENAME_RE =
   /([\s(（\[【])`([^`\n\r\[\]{}()（）【】*，,；;。:：]{1,180}?\.(?:pdf|xlsx|xlsm|xls|csv))`/giu;
 const PDF_FILENAME_CONTEXT_RE =
   /(^|[\s(（\[【])([^\n\r\[\]{}()（）【】#?=&%*，,；;。:：]{1,180}?\.pdf)/giu;
+const EXCEL_FILENAME_CONTEXT_RE =
+  /(^|[\s(（\[【:：])([^\n\r\[\]{}()（）【】#?=&%*，,；;。:：]{1,180}?\.(?:xlsx|xlsm|xls|csv))/giu;
+const BARE_EXCEL_RANGE_CITATION_RE =
+  /(^|[\s(（\[【:：])(?:'([^'\n\r]{1,120})'|([A-Za-z_\u3400-\u9fff][A-Za-z0-9_\u3400-\u9fff .&()+-]{0,119}?))\s*!\s*(\$?[A-Z]{1,3}\$?\d{1,7}(?::\$?[A-Z]{1,3}\$?\d{1,7})?)/gimu;
+const FOOTNOTE_DEFINITION_RE = /^\[\^([^\]\n\r]+)\]:/gmu;
+const FOOTNOTE_REFERENCE_RE = /\[\^([^\]\n\r]+)\](?!:)/gu;
 const PAGE_CITATION_RE =
   /(?:\[p\.\s*(\d{1,4})\])|(?:(?:\b(?:10-K|10K|Form\s+10-K)\s+)?p\.\s*(\d{1,4})(?:\s*,?\s*para\.?\s*\d+)?)\b/gi;
 const PAGE_CITATION_CLEAN_RE =
@@ -249,12 +256,13 @@ function excelSourceHref({
   rangeRef,
   label,
 }: {
-  workbookName: string;
+  workbookName?: string;
   sheetName?: string;
   rangeRef?: string;
   label: string;
 }): string {
-  const params = new URLSearchParams({ workbook_name: workbookName, label });
+  const params = new URLSearchParams({ label });
+  if (workbookName) params.set("workbook_name", workbookName);
   if (sheetName) params.set("sheet_name", sheetName);
   if (rangeRef) params.set("range_ref", rangeRef);
   return `${EXCEL_SOURCE_HASH}?${params.toString()}`;
@@ -527,6 +535,59 @@ function findNearestPdfName(markdown: string, offset: number): string | undefine
   return afterMatch?.[2]?.trim();
 }
 
+function findNearestWorkbookName(markdown: string, offset: number): string | undefined {
+  const before = markdown.slice(0, offset).replace(/\]\([^)]*\)/g, "]");
+  const beforeMatches = Array.from(before.matchAll(EXCEL_FILENAME_CONTEXT_RE));
+  const previousWorkbookName = beforeMatches.at(-1)?.[2]?.trim();
+  if (previousWorkbookName) return previousWorkbookName;
+
+  const after = markdown.slice(offset).replace(/\]\([^)]*\)/g, "]");
+  const afterMatch = EXCEL_FILENAME_CONTEXT_RE.exec(after);
+  EXCEL_FILENAME_CONTEXT_RE.lastIndex = 0;
+  return afterMatch?.[2]?.trim();
+}
+
+function markUnresolvedFootnoteReferences(markdown: string): string {
+  const definitions = new Set(
+    Array.from(markdown.matchAll(FOOTNOTE_DEFINITION_RE), (match) => match[1]?.trim()).filter(
+      (id): id is string => Boolean(id),
+    ),
+  );
+  return markdown.replace(FOOTNOTE_REFERENCE_RE, (match: string, rawId: string) => {
+    const id = rawId.trim();
+    if (!id || definitions.has(id)) return match;
+    const params = new URLSearchParams({ id });
+    return `[来源待核对](${MISSING_CITATION_HASH}?${params.toString()})`;
+  });
+}
+
+function linkifyBareExcelRangeCitations(markdown: string): string {
+  return markdown.replace(
+    BARE_EXCEL_RANGE_CITATION_RE,
+    (
+      match: string,
+      prefix: string,
+      quotedSheetName: string | undefined,
+      bareSheetName: string | undefined,
+      rangeRef: string | undefined,
+      offset: number,
+    ) => {
+      if (isInsideMarkdownLink(markdown, offset + prefix.length)) return match;
+      const workbookName = findNearestWorkbookName(markdown, offset);
+      const sheetName = (quotedSheetName ?? bareSheetName ?? "").trim();
+      const cleanRangeRef = (rangeRef ?? "").replace(/\$/g, "").trim();
+      if (!sheetName || !cleanRangeRef) return match;
+      const label = `${sheetName}!${cleanRangeRef}`;
+      return `${prefix}[${escapeMarkdownLinkText(label)}](${excelSourceHref({
+        workbookName,
+        sheetName,
+        rangeRef: cleanRangeRef,
+        label,
+      })})`;
+    },
+  );
+}
+
 function linkifyStandaloneDocumentMentions(markdown: string): string {
   return markdown.replace(
     DATASET_DOCUMENT_FILENAME_RE,
@@ -542,12 +603,13 @@ function linkifyStandaloneDocumentMentions(markdown: string): string {
 
 export function linkifyPdfPageCitations(markdown: string): string {
   const normalizedMarkdown = normalizePrivateFundSourceMarkdown(
-    linkifyPrivateFundArtifactPaths(markdown),
+    linkifyPrivateFundArtifactPaths(markUnresolvedFootnoteReferences(markdown)),
   );
   const withBracketedExcelLinks = linkifyBracketedExcelRangeCitations(normalizedMarkdown);
   const withBracketedPdfLinks = linkifyBracketedPdfFilePageCitations(withBracketedExcelLinks);
   const withExcelLinks = linkifyExcelRangeCitations(withBracketedPdfLinks);
-  const withPdfFileLinks = linkifyPdfFilePageCitations(withExcelLinks);
+  const withBareExcelLinks = linkifyBareExcelRangeCitations(withExcelLinks);
+  const withPdfFileLinks = linkifyPdfFilePageCitations(withBareExcelLinks);
   const withAttachedPdfLinks = linkifyAttachedPdfPageCitations(withPdfFileLinks);
   const withDocumentLinks = linkifyStandaloneDocumentMentions(withAttachedPdfLinks);
   return withDocumentLinks.replace(
@@ -611,13 +673,14 @@ function parseExcelSourceHref(href: string | undefined) {
   const query = sourceHashQuery(href, EXCEL_SOURCE_HASH);
   if (query === null) return null;
   const params = new URLSearchParams(query);
-  const workbookName = params.get("workbook_name");
-  if (!workbookName) return null;
+  const workbookName = params.get("workbook_name") || undefined;
+  const sheetName = params.get("sheet_name") || undefined;
+  if (!workbookName && !sheetName) return null;
   return {
     kind: "excel" as const,
-    label: params.get("label") ?? workbookName,
+    label: params.get("label") ?? workbookName ?? sheetName ?? "Excel 来源",
     workbookName,
-    sheetName: params.get("sheet_name") || undefined,
+    sheetName,
     rangeRef: params.get("range_ref") || undefined,
     datasetId: params.get("dataset_id") || undefined,
   };
@@ -656,10 +719,43 @@ function PdfCitationLink({
   // actual document link remain; only the generated jump-back controls go.
   if ("data-footnote-backref" in props) return null;
 
-  // Research answers already render a consolidated source list. Repeating
-  // superscript footnote numbers in the prose adds noise without adding a
-  // useful action, so omit the generated references as well as backrefs.
-  if ("data-footnote-ref" in props) return null;
+  if (sourceHashQuery(href, MISSING_CITATION_HASH) !== null) {
+    return (
+      <span
+        role="status"
+        aria-label="来源待核对"
+        className={cn(
+          "mx-0.5 inline-flex items-center rounded-md bg-amber-50 px-1.5 py-0 text-[9px] font-medium leading-4 text-amber-700 ring-1 ring-inset ring-amber-200",
+          className,
+        )}
+        title="原回答缺少这条引用的来源定义，请重新解析或人工核对"
+      >
+        来源待核对
+      </span>
+    );
+  }
+
+  // Keep footnote references visible and actionable. Hiding these anchors
+  // left claims with no clickable route to their evidence and made the
+  // remaining source list look detached from the answer. The compact marker
+  // scrolls to the matching footnote; a document link inside that footnote is
+  // still upgraded to InlineSourcePopover below.
+  if ("data-footnote-ref" in props) {
+    return (
+      <a
+        className={cn(
+          "mx-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-[#E7F1EC] px-1 text-[9px] font-semibold leading-4 text-[#2F6F57] no-underline ring-1 ring-inset ring-[#C7DED2] transition-colors hover:bg-[#DCECE4] hover:text-[#254F40]",
+          className,
+        )}
+        href={href}
+        onClick={onClick}
+        title="查看对应证据"
+        {...props}
+      >
+        {children}
+      </a>
+    );
+  }
 
   const artifact = parsePrivateFundArtifactHref(href);
   if (artifact) {
@@ -687,14 +783,34 @@ function PdfCitationLink({
   return (
     <InlineSourcePopover
       className={cn(
-        "inline-flex cursor-pointer items-center whitespace-nowrap rounded-md bg-[#E7F1EC] px-1.5 py-0.5 font-medium text-[#2F6F57] no-underline ring-1 ring-inset ring-[#C7DED2] transition-colors hover:bg-[#DCECE4] hover:text-[#254F40]",
+        "inline-flex max-w-[min(100%,22rem)] cursor-pointer items-center overflow-hidden text-ellipsis whitespace-nowrap rounded-md bg-[#E7F1EC] px-1.5 py-0 align-middle text-[10px] font-medium leading-4 text-[#2F6F57] no-underline ring-1 ring-inset ring-[#C7DED2] transition-colors hover:bg-[#DCECE4] hover:text-[#254F40]",
         className,
       )}
       href={href}
       source={source}
     >
-      {children}
+      <span className="truncate">{children}</span>
     </InlineSourcePopover>
+  );
+}
+
+function FootnoteAwareSection({
+  children,
+  ...props
+}: React.ComponentPropsWithoutRef<"section">) {
+  if (!("data-footnotes" in props)) {
+    return <section {...props}>{children}</section>;
+  }
+  const localizedChildren = Children.map(children, (child) => {
+    if (!isValidElement(child)) return child;
+    const childProps = child.props as { id?: string };
+    if (!childProps.id?.endsWith("footnote-label")) return child;
+    return cloneElement(child, {}, "证据来源");
+  });
+  return (
+    <section {...props} aria-label="证据来源">
+      {localizedChildren}
+    </section>
   );
 }
 
@@ -704,6 +820,7 @@ const FILE_PATH_AWARE_COMPONENTS = {
   a: PdfCitationLink,
   inlineCode: WorkspacePathInlineCode,
   img: ZoomableMarkdownImage,
+  section: FootnoteAwareSection,
 };
 
 // How often the live (growing) assistant bubble re-parses its markdown. The
@@ -817,6 +934,7 @@ function AssistantTextContent({ text }: { text: string }) {
 export function FilePathAwareMessageResponse({
   children,
   breaks = false,
+  className,
   ...props
 }: React.ComponentProps<typeof MessageResponse> & { breaks?: boolean }) {
   const components = FILE_PATH_AWARE_COMPONENTS;
@@ -855,7 +973,15 @@ export function FilePathAwareMessageResponse({
   }
 
   return (
-    <MessageResponse {...props} components={components} remarkPlugins={remarkPlugins}>
+    <MessageResponse
+      {...props}
+      className={cn(
+        "[&_[data-footnotes]]:mt-4 [&_[data-footnotes]]:border-t [&_[data-footnotes]]:border-border/60 [&_[data-footnotes]]:pt-2 [&_[data-footnotes]]:text-[10px] [&_[data-footnotes]]:leading-4 [&_[data-footnotes]_ol]:my-1 [&_[data-footnotes]_ol]:space-y-1 [&_[data-footnotes]_p]:m-0 [&_ol:has([data-source-citation])]:my-2 [&_ol:has([data-source-citation])]:space-y-0.5 [&_ol:has([data-source-citation])]:pl-5 [&_ol:has([data-source-citation])]:text-[10px] [&_ol:has([data-source-citation])]:leading-4 [&_ol:has([data-source-citation])]:text-muted-foreground [&_ol:has([data-source-citation])_p]:m-0",
+        className,
+      )}
+      components={components}
+      remarkPlugins={remarkPlugins}
+    >
       {isString ? linkifyPdfPageCitations(throttledText) : children}
     </MessageResponse>
   );

@@ -689,7 +689,10 @@ describe("BlockRenderer PDF source citations", () => {
     vi.stubGlobal("fetch", sourceFetch);
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.localStorage.removeItem("omnigent.privateFund.activeProject");
+  });
 
   it("opens an anchored original-document popover for an attached Chinese PDF citation", async () => {
     renderMessage(
@@ -703,6 +706,7 @@ describe("BlockRenderer PDF source citations", () => {
 
     const citation = await screen.findByRole("link", { name: "来源 p.3" });
     expect(citation).toHaveAttribute("title", "点击查看原始文档");
+    expect(citation).toHaveClass("text-[10px]", "max-w-[min(100%,22rem)]");
     fireEvent.click(citation);
 
     expect(await screen.findByText("原始文档")).toBeInTheDocument();
@@ -713,6 +717,22 @@ describe("BlockRenderer PDF source citations", () => {
       ),
     );
     expect(screen.queryByText("Sources")).toBeNull();
+  });
+
+  it("scopes PDF citation requests to the active private-fund project", async () => {
+    window.localStorage.setItem("omnigent.privateFund.activeProject", "dataset_cambricon");
+    renderMessage("目标价来自（高盛-寒武纪 Model.pdf p.3）。", {
+      openFile: vi.fn(),
+      isChangedPath: () => false,
+      conversationId: "conv_1",
+    });
+
+    fireEvent.click(await screen.findByRole("link", { name: "高盛-寒武纪 Model.pdf p.3" }));
+
+    await waitFor(() => {
+      const url = String(sourceFetch.mock.calls[0]?.[0] ?? "");
+      expect(url).toContain("dataset_id=dataset_cambricon");
+    });
   });
 
   it("keeps an in-flight source request alive while switching to the loading state", async () => {
@@ -799,6 +819,31 @@ describe("BlockRenderer PDF source citations", () => {
     expect(url).toContain("/v1/private-fund/excel/source/range?");
     expect(url).toContain("sheet_name=Table");
     expect(url).toContain("range_ref=A1%3AK33");
+  });
+
+  it("makes workbook-less detached Excel sources compact, clickable, and project-scoped", async () => {
+    window.localStorage.setItem("omnigent.privateFund.activeProject", "sungrow");
+    renderMessage("结论正文。\n\n1. Control panel !C18\n2. DCF!I25", {
+      openFile: vi.fn(),
+      isChangedPath: () => false,
+      conversationId: "conv_1",
+    });
+
+    const source = await screen.findByRole("link", { name: "Control panel!C18" });
+    expect(source).not.toHaveAttribute("href", expect.stringContaining("workbook_name="));
+    expect(source).toHaveAttribute("href", expect.stringContaining("sheet_name=Control+panel"));
+    expect(source).toHaveClass("text-[10px]");
+    expect(source.closest("ol")).not.toBeNull();
+
+    fireEvent.click(source);
+    await waitFor(() => {
+      const url = String(sourceFetch.mock.calls[0]?.[0] ?? "");
+      expect(url).toContain("/v1/private-fund/excel/source/range?");
+      expect(url).toContain("sheet_name=Control+panel");
+      expect(url).toContain("range_ref=C18");
+      expect(url).toContain("dataset_id=sungrow");
+      expect(url).not.toContain("workbook_name=");
+    });
   });
 
   it("linkifies every Horizon Robotics range from the reported answer", async () => {
@@ -898,7 +943,7 @@ describe("BlockRenderer footnote presentation", () => {
     expect(screen.queryByText(/^↩/)).toBeNull();
   });
 
-  it("removes superscript footnote numbers while keeping the source entry", async () => {
+  it("keeps compact clickable footnote numbers linked to the source entry", async () => {
     renderMessage("管理层观点[^7]\n\n[^7]: 第七条来源说明", {
       openFile: vi.fn(),
       isChangedPath: () => false,
@@ -906,8 +951,45 @@ describe("BlockRenderer footnote presentation", () => {
     });
 
     expect(await screen.findByText("第七条来源说明")).toBeInTheDocument();
-    expect(document.querySelector("[data-footnote-ref]")).toBeNull();
-    expect(screen.queryByText("7")).toBeNull();
+    const reference = document.querySelector<HTMLAnchorElement>("[data-footnote-ref]");
+    expect(reference).not.toBeNull();
+    expect(reference).toHaveAttribute("href", expect.stringContaining("fn-7"));
+    expect(reference).toHaveAttribute("title", "查看对应证据");
+    expect(reference).toHaveClass("text-[9px]");
+    expect(document.querySelector("[data-footnotes]")?.parentElement).toHaveClass(
+      "[&_[data-footnotes]]:text-[10px]",
+    );
+    expect(screen.getByText("证据来源")).toBeInTheDocument();
+    expect(screen.queryByText("Footnotes")).toBeNull();
+  });
+
+  it("turns bare Excel footnote locations into compact clickable sources", async () => {
+    renderMessage(
+      "**文件名**：[300274 v44.xlsx](#private-fund-excel-source?workbook_name=300274+v44.xlsx&label=300274+v44.xlsx&dataset_id=sungrow)\n\n目标价来自模型。[^1]\n\n[^1]: Control panel !C18",
+      {
+        openFile: vi.fn(),
+        isChangedPath: () => false,
+        conversationId: "conv_1",
+      },
+    );
+
+    const source = await screen.findByRole("link", { name: "Control panel!C18" });
+    expect(source).toHaveAttribute("href", expect.stringContaining("workbook_name=300274+v44.xlsx"));
+    expect(source).toHaveAttribute("href", expect.stringContaining("sheet_name=Control+panel"));
+    expect(source).toHaveAttribute("href", expect.stringContaining("range_ref=C18"));
+    expect(source).toHaveClass("text-[10px]");
+  });
+
+  it("replaces unresolved raw footnotes with a small review badge", async () => {
+    renderMessage("中国光伏装机量：2022年85GW [^k27]", {
+      openFile: vi.fn(),
+      isChangedPath: () => false,
+      conversationId: "conv_1",
+    });
+
+    const warning = await screen.findByRole("status", { name: "来源待核对" });
+    expect(warning).toHaveClass("text-[9px]");
+    expect(screen.queryByText("[^k27]", { exact: true })).toBeNull();
   });
 });
 

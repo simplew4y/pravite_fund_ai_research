@@ -55,7 +55,15 @@ describe("private-fund research instructions", () => {
     expect(preamble).toContain("关键事实、时间、金额和事件必须逐条溯源");
     expect(preamble).toContain("可点击的 Markdown 引用");
     expect(preamble).toContain("markdown_citation");
+    expect(preamble).toContain("正文无链接、末尾再列 `1. DCF!I25`");
     expect(preamble).toContain("资料未覆盖/需复核");
+    expect(preamble).toContain("禁止使用任何 [^n] 脚注语法");
+    expect(preamble).toContain("英文 Footnotes");
+    expect(preamble).toContain("项目通用自由问答的输出规范");
+    expect(preamble).toContain("不要用连续的加粗短句模拟标题");
+    expect(preamble).toContain("表格行之间不得插入空行");
+    expect(preamble).toContain("CNY/share");
+    expect(preamble).toContain("不要在回答末尾重复输出脱离正文的来源清单");
   });
 
   it("uses distinct standard and deep research instructions", () => {

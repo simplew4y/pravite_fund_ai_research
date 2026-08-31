@@ -14,6 +14,7 @@ import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 _CELL_REF_RE = re.compile(r"^\$?([A-Z]{1,3})\$?([1-9][0-9]*)$", re.IGNORECASE)
 _RANGE_REF_RE = re.compile(
@@ -23,6 +24,7 @@ _RANGE_REF_RE = re.compile(
 _FORMULA_ERROR_RE = re.compile(r"#(?:REF!|VALUE!|DIV/0!|NAME\?|N/A|NUM!|NULL!)", re.I)
 _MAX_RANGE_CELLS = 500
 _MAX_TRACE_RANGE_CELLS = 200
+_EXCEL_SOURCE_HASH = "#private-fund-excel-source"
 
 _METRIC_ALIASES: dict[str, tuple[str, ...]] = {
     "eps": (
@@ -239,6 +241,96 @@ def _cell_payload(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _markdown_link_text(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+
+
+def _excel_citation(
+    *,
+    dataset_id: str,
+    workbook_name: str,
+    sheet_name: str | None = None,
+    range_ref: str | None = None,
+) -> dict[str, str]:
+    label = workbook_name
+    if sheet_name and range_ref:
+        label = f"{workbook_name} {sheet_name}!{range_ref}"
+    elif sheet_name:
+        label = f"{workbook_name} {sheet_name}"
+    params = {
+        "workbook_name": workbook_name,
+        "label": label,
+        "dataset_id": dataset_id,
+    }
+    if sheet_name:
+        params["sheet_name"] = sheet_name
+    if range_ref:
+        params["range_ref"] = range_ref
+    source_url = f"{_EXCEL_SOURCE_HASH}?{urlencode(params)}"
+    return {
+        "citation": label,
+        "source_url": source_url,
+        "markdown_citation": f"[{_markdown_link_text(label)}]({source_url})",
+    }
+
+
+def _attach_excel_citations(
+    payload: Any,
+    *,
+    dataset_id: str,
+    workbook_name: str = "",
+) -> Any:
+    """Add complete clickable citations to valuation-tool evidence recursively."""
+
+    if isinstance(payload, list):
+        return [
+            _attach_excel_citations(
+                item,
+                dataset_id=dataset_id,
+                workbook_name=workbook_name,
+            )
+            for item in payload
+        ]
+    if not isinstance(payload, dict):
+        return payload
+
+    enriched = dict(payload)
+    current_workbook = str(enriched.get("filename") or workbook_name or "").strip()
+    sheet_name = str(enriched.get("sheet_name") or "").strip()
+    range_ref = str(enriched.get("cell_ref") or enriched.get("range_ref") or "").strip()
+    source_ref = str(enriched.get("source_ref") or "").strip()
+    if (not sheet_name or not range_ref) and "!" in source_ref:
+        parsed_sheet, parsed_range = source_ref.rsplit("!", 1)
+        sheet_name = sheet_name or parsed_sheet.strip()
+        range_ref = range_ref or parsed_range.strip().replace("$", "")
+
+    if current_workbook and sheet_name and range_ref:
+        citation = _excel_citation(
+            dataset_id=dataset_id,
+            workbook_name=current_workbook,
+            sheet_name=sheet_name,
+            range_ref=range_ref,
+        )
+        for key, value in citation.items():
+            enriched.setdefault(key, value)
+    elif current_workbook and enriched.get("document_id"):
+        citation = _excel_citation(
+            dataset_id=dataset_id,
+            workbook_name=current_workbook,
+        )
+        for key, value in citation.items():
+            enriched.setdefault(key, value)
+
+    return {
+        key: _attach_excel_citations(
+            value,
+            dataset_id=dataset_id,
+            workbook_name=current_workbook,
+        )
+        for key, value in enriched.items()
+    }
+
+
 def list_workbooks(
     collection_db: Path | str,
     dataset_id: str,
@@ -312,16 +404,19 @@ def list_workbooks(
                 }
             )
         limited = workbooks[: max(1, min(int(limit), 50))]
-        return {
-            "dataset_id": dataset_id,
-            "query": query,
-            "workbooks": limited,
-            "workbook_count": len(limited),
-            "selection_contract": (
-                "Choose exactly one document_id before reading model cells. Model numbers "
-                "must not be mixed across workbook documents or broker reports."
-            ),
-        }
+        return _attach_excel_citations(
+            {
+                "dataset_id": dataset_id,
+                "query": query,
+                "workbooks": limited,
+                "workbook_count": len(limited),
+                "selection_contract": (
+                    "Choose exactly one document_id before reading model cells. Model numbers "
+                    "must not be mixed across workbook documents or broker reports."
+                ),
+            },
+            dataset_id=dataset_id,
+        )
 
 
 def read_workbook_range(
@@ -354,21 +449,24 @@ def read_workbook_range(
             (document_id, sheet_name, min_row, max_row, min_col, max_col),
         ).fetchall()
         cells = [_cell_payload(row) for row in rows]
-        return {
-            "dataset_id": dataset_id,
-            "document_id": document_id,
-            "filename": str(_row_value(document, "original_filename") or ""),
-            "sheet_name": sheet_name,
-            "range_ref": (
-                f"{_column_letters(min_col)}{min_row}:{_column_letters(max_col)}{max_row}"
-            ),
-            "sheet_role": str(_row_value(sheet, "sheet_role") or ""),
-            "cells": cells,
-            "cell_count": len(cells),
-            "evidence_contract": (
-                "Cite numeric model claims with the returned cell evidence_id and source_ref."
-            ),
-        }
+        return _attach_excel_citations(
+            {
+                "dataset_id": dataset_id,
+                "document_id": document_id,
+                "filename": str(_row_value(document, "original_filename") or ""),
+                "sheet_name": sheet_name,
+                "range_ref": (
+                    f"{_column_letters(min_col)}{min_row}:{_column_letters(max_col)}{max_row}"
+                ),
+                "sheet_role": str(_row_value(sheet, "sheet_role") or ""),
+                "cells": cells,
+                "cell_count": len(cells),
+                "evidence_contract": (
+                    "Cite numeric model claims with the returned cell evidence_id and source_ref."
+                ),
+            },
+            dataset_id=dataset_id,
+        )
 
 
 def _query_terms(query: str) -> list[str]:
@@ -481,16 +579,19 @@ def search_workbook(
                 evidence.append(payload)
         evidence.sort(key=lambda item: (-float(item["score"]), str(item["evidence_id"])))
         limited = evidence[: max(1, min(int(top_k), 30))]
-        return {
-            "dataset_id": dataset_id,
-            "document_id": document_id,
-            "filename": str(_row_value(document, "original_filename") or ""),
-            "query": query,
-            "sheet_names": requested_sheets,
-            "evidence": limited,
-            "evidence_count": len(limited),
-            "source_lock": "All results come from the selected workbook document_id.",
-        }
+        return _attach_excel_citations(
+            {
+                "dataset_id": dataset_id,
+                "document_id": document_id,
+                "filename": str(_row_value(document, "original_filename") or ""),
+                "query": query,
+                "sheet_names": requested_sheets,
+                "evidence": limited,
+                "evidence_count": len(limited),
+                "source_lock": "All results come from the selected workbook document_id.",
+            },
+            dataset_id=dataset_id,
+        )
 
 
 def _split_formula_range(value: str, current_sheet: str) -> tuple[str, str] | None:
@@ -750,22 +851,25 @@ def trace_formula_dependencies(
                 nodes[key]["output_metric"] = output["metric"]
                 nodes[key]["output_period"] = output["period"]
         formula_nodes = sum(1 for node in nodes.values() if node.get("formula"))
-        return {
-            "status": "completed" if nodes else "unavailable",
-            "dataset_id": dataset_id,
-            "document_id": document_id,
-            "filename": str(_row_value(document, "original_filename") or ""),
-            "outputs": output_keys,
-            "nodes": list(nodes.values()),
-            "edges": edges,
-            "node_count": len(nodes),
-            "formula_node_count": formula_nodes,
-            "warnings": list(dict.fromkeys(warnings)),
-            "trace_contract": (
-                "Edges point from an input/dependency cell to the formula cell it feeds. "
-                "Unresolved named ranges or external links are reported, never guessed."
-            ),
-        }
+        return _attach_excel_citations(
+            {
+                "status": "completed" if nodes else "unavailable",
+                "dataset_id": dataset_id,
+                "document_id": document_id,
+                "filename": str(_row_value(document, "original_filename") or ""),
+                "outputs": output_keys,
+                "nodes": list(nodes.values()),
+                "edges": edges,
+                "node_count": len(nodes),
+                "formula_node_count": formula_nodes,
+                "warnings": list(dict.fromkeys(warnings)),
+                "trace_contract": (
+                    "Edges point from an input/dependency cell to the formula cell it feeds. "
+                    "Unresolved named ranges or external links are reported, never guessed."
+                ),
+            },
+            dataset_id=dataset_id,
+        )
 
 
 def _finite(value: Any) -> float | None:
@@ -1072,37 +1176,42 @@ def run_eps_sensitivity(
                 }
             )
             global_warnings.extend(warnings)
-        return {
-            "status": "completed" if results else "unavailable",
-            "dataset_id": dataset_id,
-            "document_id": document_id,
-            "filename": str(_row_value(document, "original_filename") or ""),
-            "periods": results,
-            "methodology": {
-                "classification": "system_calculation",
-                "constant_net_margin": "scenario EPS = baseline EPS × (1 + revenue shock)",
-                "fixed_opex_revenue": (
-                    "ΔEPS = revenue × revenue shock × gross margin × (1-tax rate) "
-                    "÷ diluted shares; operating expenses are held fixed"
+        return _attach_excel_citations(
+            {
+                "status": "completed" if results else "unavailable",
+                "dataset_id": dataset_id,
+                "document_id": document_id,
+                "filename": str(_row_value(document, "original_filename") or ""),
+                "periods": results,
+                "methodology": {
+                    "classification": "system_calculation",
+                    "constant_net_margin": "scenario EPS = baseline EPS × (1 + revenue shock)",
+                    "fixed_opex_revenue": (
+                        "ΔEPS = revenue × revenue shock × gross margin × (1-tax rate) "
+                        "÷ diluted shares; operating expenses are held fixed"
+                    ),
+                    "gross_margin": (
+                        "ΔEPS = revenue × gross-margin point change × (1-tax rate) "
+                        "÷ diluted shares"
+                    ),
+                    "expense_ratio": (
+                        "ΔEPS = -revenue × expense-ratio point change × (1-tax rate) "
+                        "÷ diluted shares"
+                    ),
+                    "two_way_matrix": (
+                        "Scenario gross profit = revenue × (1+revenue shock) × "
+                        "(gross margin+margin change); other operating costs are held fixed"
+                    ),
+                    "target_price": "target price = scenario EPS × P/E multiple",
+                },
+                "warnings": list(dict.fromkeys(global_warnings)),
+                "answer_contract": (
+                    "Label every result as model value, system calculation, or inference. "
+                    "P/E scenarios are target-price sensitivity, not EPS sensitivity."
                 ),
-                "gross_margin": (
-                    "ΔEPS = revenue × gross-margin point change × (1-tax rate) ÷ diluted shares"
-                ),
-                "expense_ratio": (
-                    "ΔEPS = -revenue × expense-ratio point change × (1-tax rate) ÷ diluted shares"
-                ),
-                "two_way_matrix": (
-                    "Scenario gross profit = revenue × (1+revenue shock) × "
-                    "(gross margin+margin change); other operating costs are held fixed"
-                ),
-                "target_price": "target price = scenario EPS × P/E multiple",
             },
-            "warnings": list(dict.fromkeys(global_warnings)),
-            "answer_contract": (
-                "Label every result as model value, system calculation, or inference. "
-                "P/E scenarios are target-price sensitivity, not EPS sensitivity."
-            ),
-        }
+            dataset_id=dataset_id,
+        )
 
 
 __all__ = [

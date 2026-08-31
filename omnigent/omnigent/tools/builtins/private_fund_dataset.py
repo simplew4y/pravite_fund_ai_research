@@ -28,6 +28,16 @@ _MAX_SEARCH_PAYLOAD_CHARS = 42000
 _MAX_DETAIL_PAYLOAD_CHARS = 45000
 _PDF_SOURCE_HASH = "#private-fund-pdf-source"
 _EXCEL_SOURCE_HASH = "#private-fund-excel-source"
+_FREE_QA_ANSWER_CONTRACT = (
+    "使用紧凑、可读的中文 Markdown（用户另有要求除外），先直接回答问题。"
+    "仅在有助于阅读时使用少量中文标题；不要用连续的加粗短句模拟标题。"
+    "表格必须是连续、合法的 GFM 表格，表格行之间不得插入空行，"
+    "并在列名中写明单位。每个关键事实后直接使用证据返回的完整 "
+    "markdown_citation；禁止使用 [^n] 脚注、英文 Footnotes 或文末重复来源清单。"
+    "资料不足或单位可疑时明确标注需复核，不得猜测。"
+    "提交前检查：正文关键事实后必须直接出现完整 Markdown 链接；"
+    "正文无链接、文末再列 `1. DCF!I25` 属于错误格式，必须重写。"
+)
 
 
 def _active_locale() -> str:
@@ -730,11 +740,8 @@ def _project_search_for_agent(
         "query": result.get("query"),
         "evidence": evidence,
         "evidence_count": len(evidence),
-        "answer_contract": result.get("answer_contract")
-        or (
-            "Answer only from returned evidence. Cite each material claim with "
-            "markdown_citation when present, otherwise citation."
-        ),
+        "answer_contract": result.get("answer_contract") or _FREE_QA_ANSWER_CONTRACT,
+        "response_format_contract": _FREE_QA_ANSWER_CONTRACT,
         "hint": (
             "Compact evidence cards. For more text/table context call "
             "private_fund_source_detail(evidence_id, mode='text'|'excel_window'|'meta'). "
@@ -781,7 +788,9 @@ def _project_source_detail_for_agent(
             resolved = "text"
 
     if resolved == "full":
-        return _cap_full_detail(detail, max_chars=max_chars, max_cells=max_cells)
+        full = _cap_full_detail(detail, max_chars=max_chars, max_cells=max_cells)
+        full.setdefault("response_format_contract", _FREE_QA_ANSWER_CONTRACT)
+        return full
 
     source = detail.get("source") or {}
     payload: dict[str, Any] = {
@@ -792,6 +801,7 @@ def _project_source_detail_for_agent(
         "content_type": detail.get("content_type"),
         "title_path": detail.get("title_path"),
         "mode": resolved,
+        "response_format_contract": _FREE_QA_ANSWER_CONTRACT,
     }
     locator: dict[str, Any] = {}
     for key in (
@@ -938,6 +948,7 @@ def _enforce_payload_budget(payload: dict[str, Any], max_chars: int) -> dict[str
         "query": working.get("query"),
         "citation": working.get("citation"),
         "markdown_citation": working.get("markdown_citation"),
+        "response_format_contract": working.get("response_format_contract"),
         "evidence": [
             {
                 "evidence_id": item.get("evidence_id"),
@@ -981,6 +992,7 @@ def _pdf_source_url(
     page_start: int,
     page_end: int | None = None,
     evidence_id: str | None = None,
+    dataset_id: str | None = None,
 ) -> str:
     label = (
         f"p.{page_start}-{page_end}" if page_end and page_end != page_start else f"p.{page_start}"
@@ -990,6 +1002,8 @@ def _pdf_source_url(
         params["page_end"] = str(page_end)
     if evidence_id:
         params["evidence_id"] = evidence_id
+    if dataset_id:
+        params["dataset_id"] = dataset_id
     return f"{_PDF_SOURCE_HASH}?{urlencode(params)}"
 
 
@@ -998,6 +1012,7 @@ def _excel_source_url(
     workbook_name: str,
     sheet_name: str | None = None,
     range_ref: str | None = None,
+    dataset_id: str | None = None,
 ) -> str:
     label = workbook_name
     if sheet_name and range_ref:
@@ -1009,6 +1024,8 @@ def _excel_source_url(
         params["sheet_name"] = sheet_name
     if range_ref:
         params["range_ref"] = range_ref
+    if dataset_id:
+        params["dataset_id"] = dataset_id
     return f"{_EXCEL_SOURCE_HASH}?{urlencode(params)}"
 
 
@@ -1629,11 +1646,7 @@ class _DatasetStore:
             "query": query,
             "expanded_terms": terms[:30],
             "evidence": limited,
-            "answer_contract": (
-                "Answer only from returned evidence. Cite each material claim with "
-                "the evidence markdown_citation field when present, otherwise citation. "
-                "If evidence is insufficient, say so."
-            ),
+            "answer_contract": _FREE_QA_ANSWER_CONTRACT,
         }
 
     def _search_chunks(
@@ -1681,7 +1694,14 @@ class _DatasetStore:
             )
             if score <= 0:
                 continue
-            evidence.append(self._chunk_evidence(row, score, terms))
+            evidence.append(
+                self._chunk_evidence(
+                    row,
+                    score,
+                    terms,
+                    dataset_id=str(info["dataset_id"]),
+                )
+            )
         return evidence
 
     def _chunk_evidence(
@@ -1689,9 +1709,15 @@ class _DatasetStore:
         row: sqlite3.Row,
         score: float,
         terms: list[str],
+        *,
+        dataset_id: str,
     ) -> dict[str, Any]:
         evidence_id = f"chunk:{row['chunk_id']}"
-        source = self._source_payload(row, evidence_id=evidence_id)
+        source = self._source_payload(
+            row,
+            evidence_id=evidence_id,
+            dataset_id=dataset_id,
+        )
         return {
             "evidence_id": evidence_id,
             "evidence_type": "chunk",
@@ -1712,6 +1738,7 @@ class _DatasetStore:
         row: sqlite3.Row,
         *,
         evidence_id: str | None = None,
+        dataset_id: str | None = None,
     ) -> dict[str, Any]:
         original_filename = str(row["original_filename"])
         filename = _document_reference_name(row)
@@ -1763,12 +1790,14 @@ class _DatasetStore:
                 page_start=int(page_start),
                 page_end=int(page_end) if page_end else None,
                 evidence_id=evidence_id,
+                dataset_id=dataset_id,
             )
         elif is_excel and sheet_name:
             source_url = _excel_source_url(
                 workbook_name=original_filename,
                 sheet_name=sheet_name,
                 range_ref=cell_range,
+                dataset_id=dataset_id,
             )
         return {
             "display_text": display,
@@ -1831,6 +1860,7 @@ class _DatasetStore:
                 workbook_name=row["original_filename"],
                 sheet_name=row["sheet_name"],
                 range_ref=row["cell_ref"],
+                dataset_id=str(info["dataset_id"]),
             )
             metric_line = (
                 f"{row['metric_name']} | {row['period'] or 'no period'} | "
@@ -1912,6 +1942,7 @@ class _DatasetStore:
                 workbook_name=row["original_filename"],
                 sheet_name=row["sheet_name"],
                 range_ref=row["cell_ref"],
+                dataset_id=str(info["dataset_id"]),
             )
             evidence.append(
                 {
@@ -1978,7 +2009,15 @@ class _DatasetStore:
             """,
             (info["dataset_id"],),
         ).fetchall()
-        return [self._chunk_evidence(row, 0.1, []) for row in rows]
+        return [
+            self._chunk_evidence(
+                row,
+                0.1,
+                [],
+                dataset_id=str(info["dataset_id"]),
+            )
+            for row in rows
+        ]
 
     def source_detail(
         self,
@@ -2047,7 +2086,11 @@ class _DatasetStore:
         ).fetchone()
         if row is None:
             raise RuntimeError(f"chunk not found: {chunk_id}")
-        source = self._source_payload(row, evidence_id=f"chunk:{chunk_id}")
+        source = self._source_payload(
+            row,
+            evidence_id=f"chunk:{chunk_id}",
+            dataset_id=str(info["dataset_id"]),
+        )
         detail: dict[str, Any] = {
             "dataset": info,
             "evidence_id": f"chunk:{chunk_id}",
@@ -2125,6 +2168,7 @@ class _DatasetStore:
             workbook_name=row["original_filename"],
             sheet_name=row["sheet_name"],
             range_ref=row["cell_ref"],
+            dataset_id=str(info["dataset_id"]),
         )
         return {
             "dataset": info,
@@ -2192,6 +2236,7 @@ class _DatasetStore:
             workbook_name=row["original_filename"],
             sheet_name=row["sheet_name"],
             range_ref=row["cell_ref"],
+            dataset_id=str(info["dataset_id"]),
         )
         return {
             "dataset": info,
@@ -2435,8 +2480,7 @@ class _DatasetStore:
             public_manifest["chart_paths"] = [
                 display_path
                 for raw_path in chart_paths
-                if raw_path
-                and (display_path := _memo_artifact_display_path(Path(str(raw_path))))
+                if raw_path and (display_path := _memo_artifact_display_path(Path(str(raw_path))))
             ]
         payload["artifact_manifest"] = public_manifest
         return payload
@@ -3603,7 +3647,9 @@ class PrivateFundDatasetSearchTool(_PrivateFundDatasetBaseTool):
             "Search source-backed evidence cards from the private-fund dataset DB "
             "(PDF chunks / optional Excel metric facts). Returns compact citations + "
             "short excerpts. Use private_fund_source_detail for fuller text/table windows. "
-            "Set include_metric_facts=true for structured financial metrics."
+            "Set include_metric_facts=true for structured financial metrics. In the final chat "
+            "answer, copy each used evidence card's complete markdown_citation immediately after "
+            "the supported claim; never convert citations into footnotes or a detached source list."
         )
 
     def get_schema(self) -> dict[str, Any]:
@@ -3651,7 +3697,8 @@ class PrivateFundSourceDetailTool(_PrivateFundDatasetBaseTool):
         return (
             "Fetch a bounded window for an evidence_id from private_fund_dataset_search. "
             "Modes: auto|meta|text|excel_window|full. Prefer auto/text/excel_window; "
-            "avoid full unless necessary."
+            "avoid full unless necessary. In the final chat answer, place the returned complete "
+            "markdown_citation immediately after every supported claim, never only at the end."
         )
 
     def get_schema(self) -> dict[str, Any]:

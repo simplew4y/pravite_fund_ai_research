@@ -101,6 +101,12 @@ function sourceRequest(
   source: PdfSourceSelection,
   excelWindow: { row?: number; col?: number } = {},
 ): { kind: "pdf" | "excel"; url: string } {
+  // Agent citations created by dataset_search/source_detail pre-date the UI
+  // session and therefore do not always carry dataset_id in their hash URL.
+  // Resolve the active project at click time for both PDF and Excel sources so
+  // the lookup cannot fall through to another project's file with the same
+  // name (or fail because no process-global dataset is active).
+  const datasetId = source.datasetId || readActivePrivateFundProjectId();
   if (isExcel(source)) {
     const params = new URLSearchParams();
     if (source.workbookName) params.set("workbook_name", source.workbookName);
@@ -108,7 +114,6 @@ function sourceRequest(
     if (source.rangeRef) params.set("range_ref", source.rangeRef);
     if (excelWindow.row) params.set("window_row", String(excelWindow.row));
     if (excelWindow.col) params.set("window_col", String(excelWindow.col));
-    const datasetId = source.datasetId || readActivePrivateFundProjectId();
     if (datasetId) params.set("dataset_id", datasetId);
     return { kind: "excel", url: `/v1/private-fund/excel/source/range?${params}` };
   }
@@ -117,7 +122,7 @@ function sourceRequest(
   if (source.pdfPath) params.set("pdf_path", source.pdfPath);
   if (source.pdfName) params.set("pdf_name", source.pdfName);
   if (source.evidenceId) params.set("evidence_id", source.evidenceId);
-  if (source.datasetId) params.set("dataset_id", source.datasetId);
+  if (datasetId) params.set("dataset_id", datasetId);
   return { kind: "pdf", url: `/v1/private-fund/pdf/source/page?${params}` };
 }
 

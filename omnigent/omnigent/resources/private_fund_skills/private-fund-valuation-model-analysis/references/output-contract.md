@@ -69,3 +69,18 @@ formula errors on traced paths, inconsistent periods/units, and EPS reconciliati
 - `分析推断`: qualitative interpretation grounded in cited model facts.
 
 Never present LLM arithmetic as `系统测算`.
+
+## Citation and formatting rules
+
+- Use each valuation tool result's complete `markdown_citation` immediately after the model
+  number or claim it supports. Preserve the URL exactly.
+- Never emit Markdown footnotes such as `[^1]`, `[^k27]`, footnote definitions, or a detached
+  `Footnotes` section. Never invent a citation from a bare `Sheet!Cell` when
+  `markdown_citation` is available.
+- Keep source labels compact. Do not repeat a separate source list after every table when each
+  material row is already cited inline.
+- Use Chinese section titles, leave one blank line around headings and tables, and write model
+  identity fields as a compact table or list with a space after the label separator.
+- Preserve financial dimensions: a per-share target price is `CNY/share`, while enterprise
+  value, revenue, profit, and terminal value may be `CNYm`. Flag a suspicious unit instead of
+  silently presenting it as valid.

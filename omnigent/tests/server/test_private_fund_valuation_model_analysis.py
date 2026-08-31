@@ -288,6 +288,10 @@ def test_workbook_tools_lock_search_and_read_one_document(tmp_path: Path) -> Non
     listed = analysis.list_workbooks(database, "demo", query="高盛")
     assert listed["workbook_count"] == 1
     assert listed["workbooks"][0]["document_id"] == "doc-gs"
+    assert listed["workbooks"][0]["markdown_citation"].startswith(
+        "[高盛-寒武纪 Model-20260825.xlsx]"
+    )
+    assert "dataset_id=demo" in listed["workbooks"][0]["source_url"]
     assert {item["sheet_name"] for item in listed["workbooks"][0]["sheets"]} == {
         "PL",
         "Assumption",
@@ -302,6 +306,7 @@ def test_workbook_tools_lock_search_and_read_one_document(tmp_path: Path) -> Non
     )
     assert searched["evidence"]
     assert {item["evidence_id"] for item in searched["evidence"]} >= {"fact:f-eps"}
+    assert all(item.get("markdown_citation") for item in searched["evidence"])
     assert searched["source_lock"].startswith("All results")
 
     cell_range = analysis.read_workbook_range(
@@ -314,6 +319,7 @@ def test_workbook_tools_lock_search_and_read_one_document(tmp_path: Path) -> Non
     assert cell_range["cell_count"] == 6
     assert cell_range["cells"][-1]["formula"] == "=B5/B6"
     assert cell_range["cells"][-1]["source_ref"] == "PL!B7"
+    assert "PL%21B7" in cell_range["cells"][-1]["source_url"]
 
 
 def test_formula_trace_builds_eps_dependency_graph(tmp_path: Path) -> None:
@@ -342,6 +348,7 @@ def test_formula_trace_builds_eps_dependency_graph(tmp_path: Path) -> None:
         ("PL!B6", "PL!B7"),
         ("PL!B2", "PL!B5"),
     }
+    assert all(node.get("markdown_citation") for node in traced["nodes"])
 
 
 def test_eps_sensitivity_is_deterministic_reconciled_and_separates_target_price(
@@ -381,6 +388,7 @@ def test_eps_sensitivity_is_deterministic_reconciled_and_separates_target_price(
         {"pe_multiple": 20.0, "target_price": 20.0},
         {"pe_multiple": 30.0, "target_price": 30.0},
     ]
+    assert all(item.get("markdown_citation") for item in period["citations"])
     assert payload["methodology"]["classification"] == "system_calculation"
 
 

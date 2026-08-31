@@ -437,6 +437,56 @@ def _make_store(
     return _DatasetStore(tmp_path), collection_db
 
 
+def test_free_qa_evidence_links_are_project_bound_and_carry_format_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, collection_db = _make_store(tmp_path, monkeypatch, migrated=True)
+    with sqlite3.connect(collection_db) as conn:
+        conn.execute(
+            """
+            INSERT INTO documents (
+                doc_id, dataset_id, source_relpath, logical_doc_id, version_no,
+                supersedes_doc_id, is_current, original_filename, file_type,
+                doc_type, stored_path, status, chunk_count, error_message, deleted_at
+            ) VALUES (
+                'qa-pdf', 'demo', 'reports/qa.pdf', 'qa-logical', 1,
+                NULL, 1, 'qa.pdf', 'pdf', 'report', '/raw/qa.pdf',
+                'indexed', 1, NULL, NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO chunks VALUES (
+                'qa-chunk', 'demo', 'qa-pdf', 1, 'valuationneedle source text',
+                'pdf_page', 'QA > page 3', NULL, 'qa.pdf p.3', '{}'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO chunk_locations VALUES (
+                'qa-location', 'qa-chunk', 'qa-pdf', 0, 3, 3, '[3]',
+                NULL, NULL, 'QA > page 3', NULL, NULL, NULL, 'qa.pdf p.3'
+            )
+            """
+        )
+
+    result = store.search(query="valuationneedle", dataset_id="demo")
+    evidence = result["evidence"][0]
+    assert "dataset_id=demo" in evidence["source"]["source_url"]
+    assert "dataset_id=demo" in evidence["markdown_citation"]
+    assert "禁止使用 [^n] 脚注" in result["answer_contract"]
+    assert "表格行之间不得插入空行" in result["answer_contract"]
+    assert "正文无链接、文末再列 `1. DCF!I25`" in result["answer_contract"]
+
+    detail = store.source_detail(evidence_id="chunk:qa-chunk", dataset_id="demo")
+    assert "dataset_id=demo" in detail["source"]["source_url"]
+    assert "禁止使用 [^n] 脚注" in detail["response_format_contract"]
+    assert "正文无链接、文末再列 `1. DCF!I25`" in detail["response_format_contract"]
+
+
 def test_pdf_source_prefers_historical_evidence_over_same_name_current_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

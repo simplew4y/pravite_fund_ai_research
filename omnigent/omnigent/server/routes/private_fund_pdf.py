@@ -3679,8 +3679,101 @@ def _excel_range_window(
     }
 
 
+def _excel_document_by_locator(
+    workbook_name: str | None,
+    *,
+    sheet_name: str | None,
+    range_ref: str | None,
+    dataset_id: str | None,
+) -> tuple[sqlite3.Row, Path, str]:
+    if workbook_name:
+        document = _dataset_document_by_name(
+            workbook_name, dataset_id, file_types=EXCEL_FILE_TYPES
+        )
+        if document is None:
+            raise HTTPException(
+                status_code=404, detail=f"Excel workbook not found in dataset: {workbook_name}"
+            )
+        return document
+
+    if not sheet_name:
+        raise HTTPException(
+            status_code=400,
+            detail="workbook_name or sheet_name is required for an Excel source",
+        )
+    collection = _active_collection_db(dataset_id)
+    if collection is None:
+        raise HTTPException(status_code=404, detail="Private-fund dataset is not available")
+    collection_db, active_dataset = collection
+    sheet_key = _excel_sheet_key(sheet_name)
+    try:
+        with sqlite3.connect(str(collection_db), timeout=5) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=5000")
+            rows = conn.execute(
+                """
+                SELECT d.*, s.sheet_name AS locator_sheet_name
+                FROM documents d
+                JOIN excel_sheets s ON s.doc_id = d.doc_id
+                WHERE d.deleted_at IS NULL
+                  AND ltrim(lower(d.file_type), '.') IN ('xlsx', 'xls', 'xlsm', 'csv', 'excel')
+                ORDER BY d.original_filename, s.sheet_index
+                """
+            ).fetchall()
+            matches: dict[str, sqlite3.Row] = {}
+            matched_sheet_names: dict[str, str] = {}
+            for row in rows:
+                if _excel_sheet_key(str(row["locator_sheet_name"] or "")) != sheet_key:
+                    continue
+                doc_id = str(row["doc_id"])
+                matches[doc_id] = row
+                matched_sheet_names[doc_id] = str(row["locator_sheet_name"])
+
+            if len(matches) > 1 and range_ref:
+                row_min, row_max, col_min, col_max = _parse_excel_range(range_ref)
+                populated_matches: dict[str, sqlite3.Row] = {}
+                for doc_id, row in matches.items():
+                    has_cell = conn.execute(
+                        """
+                        SELECT 1
+                        FROM excel_cells
+                        WHERE doc_id = ? AND sheet_name = ?
+                          AND row_index BETWEEN ? AND ?
+                          AND col_index BETWEEN ? AND ?
+                        LIMIT 1
+                        """,
+                        (
+                            doc_id,
+                            matched_sheet_names[doc_id],
+                            row_min,
+                            row_max,
+                            col_min,
+                            col_max,
+                        ),
+                    ).fetchone()
+                    if has_cell is not None:
+                        populated_matches[doc_id] = row
+                if len(populated_matches) == 1:
+                    matches = populated_matches
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=500, detail="Unable to resolve Excel source") from exc
+
+    if not matches:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No Excel workbook in this dataset contains sheet: {sheet_name}",
+        )
+    if len(matches) > 1:
+        names = ", ".join(sorted(str(row["original_filename"]) for row in matches.values()))
+        raise HTTPException(
+            status_code=409,
+            detail=f"Excel source is ambiguous; specify workbook_name. Candidates: {names}",
+        )
+    return next(iter(matches.values())), collection_db, active_dataset
+
+
 def _excel_workbook_source(
-    workbook_name: str,
+    workbook_name: str | None,
     *,
     sheet_name: str | None = None,
     range_ref: str | None = None,
@@ -3688,12 +3781,12 @@ def _excel_workbook_source(
     window_row: int | None = None,
     window_col: int | None = None,
 ) -> dict[str, Any]:
-    document = _dataset_document_by_name(workbook_name, dataset_id, file_types=EXCEL_FILE_TYPES)
-    if document is None:
-        raise HTTPException(
-            status_code=404, detail=f"Excel workbook not found in dataset: {workbook_name}"
-        )
-    doc, collection_db, active_dataset = document
+    doc, collection_db, active_dataset = _excel_document_by_locator(
+        workbook_name,
+        sheet_name=sheet_name,
+        range_ref=range_ref,
+        dataset_id=dataset_id,
+    )
     doc_id = str(doc["doc_id"])
 
     try:
@@ -6028,7 +6121,7 @@ def create_private_fund_pdf_router(
 
     @router.get("/private-fund/excel/source/range")
     def excel_source_range(
-        workbook_name: str = Query(..., min_length=1, max_length=240),
+        workbook_name: str | None = Query(default=None, min_length=1, max_length=240),
         sheet_name: str | None = Query(default=None, max_length=120),
         range_ref: str | None = Query(default=None, max_length=80),
         dataset_id: str | None = Query(default=None),
