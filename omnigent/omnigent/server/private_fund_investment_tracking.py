@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import sqlite3
@@ -19,6 +20,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
+
+_LOGGER = logging.getLogger(__name__)
 
 CANDIDATE_STATUSES = frozenset({"pending_confirmation", "verified", "rejected"})
 DECISION_CANDIDATE_CATEGORIES = (
@@ -647,9 +650,24 @@ def ensure_investment_tracking_schema(conn: sqlite3.Connection) -> None:
         "max_drawdown_threshold_pct",
     ):
         if column not in snapshot_columns:
-            conn.execute(
-                f"ALTER TABLE investment_daily_snapshots ADD COLUMN {column} REAL"
-            )
+            conn.execute(f"ALTER TABLE investment_daily_snapshots ADD COLUMN {column} REAL")
+    # Repair Yahoo-style Shanghai suffixes that may have been persisted by
+    # document classifiers before canonical market identity was available.
+    conn.execute(
+        """
+        UPDATE investment_tracking_targets
+        SET company_ticker=substr(trim(company_ticker), 1, 6) || '.SH',
+            exchange=CASE
+                WHEN upper(trim(exchange)) IN ('', 'SS', 'SSE') THEN 'SH'
+                ELSE exchange
+            END,
+            market=CASE WHEN trim(market)='' THEN 'A股' ELSE market END,
+            updated_at=CASE WHEN updated_at='' THEN created_at ELSE updated_at END
+        WHERE length(trim(company_ticker))=9
+          AND upper(substr(trim(company_ticker), 7))='.SS'
+          AND substr(trim(company_ticker), 1, 6) NOT GLOB '*[^0-9]*'
+        """
+    )
     conn.commit()
 
 
@@ -761,13 +779,15 @@ def _ticker_identity(ticker: Any, exchange: Any = "") -> str:
     normalized = re.sub(r"\s+", "", str(ticker or "").upper())
     normalized = normalized.replace("_", ".").replace("-", ".")
     normalized_exchange = str(exchange or "").strip().upper()
-    suffixes = {"SH", "SZ", "BJ", "HK"}
+    suffixes = {"SH", "SS", "SZ", "BJ", "HK"}
     parts = normalized.rsplit(".", 1)
     if len(parts) == 2 and parts[1] in suffixes:
         symbol, suffix = parts
     else:
         symbol = normalized
         suffix = normalized_exchange if normalized_exchange in suffixes else ""
+    if suffix == "SS":
+        suffix = "SH"
     if suffix == "HK" and symbol.isdigit():
         symbol = symbol.zfill(5)
     return f"{symbol}.{suffix}" if suffix else symbol
@@ -784,6 +804,8 @@ def put_target(
     company_ticker = _clean_required(
         target.get("company_ticker"), "company_ticker", max_length=40
     ).upper()
+    if re.fullmatch(r"\d{6}\.SS", company_ticker):
+        company_ticker = f"{company_ticker[:6]}.SH"
     market = _clean_optional(target.get("market"), max_length=80)
     exchange = _clean_optional(target.get("exchange"), max_length=80)
     currency = _clean_optional(target.get("currency") or "CNY", max_length=12).upper()
@@ -808,12 +830,8 @@ def put_target(
                 """,
                 (dataset_id,),
             ).fetchone()
-            old_identity = _ticker_identity(
-                existing["company_ticker"], existing["exchange"]
-            )
-            new_identity = _ticker_identity(
-                company_ticker, exchange or existing["exchange"]
-            )
+            old_identity = _ticker_identity(existing["company_ticker"], existing["exchange"])
+            new_identity = _ticker_identity(company_ticker, exchange or existing["exchange"])
             if has_daily_snapshots is not None and old_identity != new_identity:
                 raise InvestmentTrackingConflictError(
                     "security code cannot change after daily snapshots exist"
@@ -852,7 +870,27 @@ def put_target(
         ).fetchone()
         conn.commit()
     assert row is not None
-    return _target_payload(row)
+    payload = _target_payload(row)
+    try:
+        from omnigent.server import private_fund_valuation_tracking
+
+        private_fund_valuation_tracking.sync_model_series_identity_from_investment_target(
+            collection_db,
+            dataset_id,
+            actor="investment_tracking",
+        )
+    except Exception:
+        _LOGGER.exception("failed to sync valuation identity for dataset=%s", dataset_id)
+    try:
+        from omnigent.server import private_fund_valuation_tracking
+
+        private_fund_valuation_tracking.sync_investment_valuation_candidates(
+            collection_db,
+            dataset_id,
+        )
+    except Exception:
+        _LOGGER.exception("failed to sync valuation candidates for dataset=%s", dataset_id)
+    return payload
 
 
 def get_target(collection_db: Path, dataset_id: str) -> dict[str, Any] | None:
@@ -994,6 +1032,52 @@ def _require_target(conn: sqlite3.Connection, dataset_id: str) -> sqlite3.Row:
     return row
 
 
+def _can_refresh_protected_valuation_provenance(
+    existing: sqlite3.Row,
+    candidate: dict[str, Any],
+) -> bool:
+    """Allow a same-value model projection to refresh evidence without changing a review."""
+
+    existing_metadata = _decode(existing["metadata_json"], {})
+    candidate_metadata = candidate["metadata"]
+    if not isinstance(existing_metadata, dict) or not isinstance(candidate_metadata, dict):
+        return False
+    existing_owned = (
+        str(existing_metadata.get("candidate_owner") or "") == "valuation_model"
+        or str(existing_metadata.get("extraction_method") or "")
+        == "valuation_model_deterministic"
+    )
+    candidate_owned = (
+        str(candidate_metadata.get("candidate_owner") or "") == "valuation_model"
+        and str(candidate_metadata.get("extraction_method") or "")
+        == "valuation_model_deterministic"
+    )
+    if not existing_owned or not candidate_owned:
+        return False
+    existing_numeric = _validate_numeric(existing["value_numeric"])
+    candidate_numeric = candidate["value_numeric"]
+    if existing_numeric is not None or candidate_numeric is not None:
+        if existing_numeric is None or candidate_numeric is None:
+            return False
+        same_value = math.isclose(
+            existing_numeric,
+            candidate_numeric,
+            rel_tol=1e-12,
+            abs_tol=1e-12,
+        )
+    else:
+        same_value = str(existing["value_text"] or "").strip() == str(
+            candidate["value_text"] or ""
+        ).strip()
+    return bool(
+        same_value
+        and str(existing["unit"] or "").strip().casefold()
+        == str(candidate["unit"] or "").strip().casefold()
+        and str(existing["currency"] or "").strip().casefold()
+        == str(candidate["currency"] or "").strip().casefold()
+    )
+
+
 def upsert_candidates(
     collection_db: Path,
     dataset_id: str,
@@ -1004,8 +1088,9 @@ def upsert_candidates(
 ) -> list[dict[str, Any]]:
     """Idempotently insert parser candidates without resetting human decisions.
 
-    A full parser refresh may remove stale, untouched pending candidates. Human-edited,
-    verified, rejected, and baseline-backed records are always preserved.
+    A full parser refresh may remove stale, untouched document-parser candidates.
+    Human-edited, reviewed, baseline-backed, and independently managed valuation-model
+    candidates are always preserved.
     """
 
     if not candidates and not replace_unreviewed:
@@ -1049,9 +1134,30 @@ def upsert_candidates(
                 or bool(existing["manual_override"])
                 or bool(existing["baseline_backed"])
             ):
+                refresh_valuation_provenance = (
+                    not bool(existing["manual_override"])
+                    and _can_refresh_protected_valuation_provenance(existing, candidate)
+                )
                 # A parser-owned display label can still be localized after a
                 # review decision. A label edited by a person remains protected.
-                if (
+                if refresh_valuation_provenance:
+                    conn.execute(
+                        """
+                        UPDATE investment_field_candidates
+                        SET field_name=?, report_period=?, evidence_json=?,
+                            metadata_json=?, updated_at=?
+                        WHERE candidate_id=?
+                        """,
+                        (
+                            candidate["field_name"],
+                            candidate["report_period"],
+                            _json(candidate["evidence"]),
+                            _json(candidate["metadata"]),
+                            now,
+                            candidate_id,
+                        ),
+                    )
+                elif (
                     not bool(existing["manual_override"])
                     and str(existing["field_name"]) != candidate["field_name"]
                 ):
@@ -1139,6 +1245,13 @@ def upsert_candidates(
                   AND status='pending_confirmation'
                   AND manual_override=0
                   AND review_note=''
+                  AND NOT (
+                      COALESCE(json_extract(metadata_json, '$.candidate_owner'), '')
+                          = 'valuation_model'
+                      OR COALESCE(
+                          json_extract(metadata_json, '$.extraction_method'), ''
+                      ) = 'valuation_model_deterministic'
+                  )
                   AND NOT EXISTS (
                       SELECT 1
                       FROM investment_baseline_fields baseline_field
@@ -1198,9 +1311,11 @@ def list_decision_candidates(
 ) -> list[dict[str, Any]]:
     """Return one decision-ready candidate for each supported pre-investment category.
 
-    Raw extraction candidates remain untouched. The ranking favors a candidate in
-    the current baseline, then explicit review signals, canonical decision fields,
-    confidence, semantic report-period recency, and stable update/id ordering.
+    Raw extraction candidates remain untouched. The valuation slot always prefers
+    the canonical target price so a confirmed secondary assumption (for example,
+    equity risk premium) cannot hide a newly extracted target. Other categories
+    continue to favor the current baseline and explicit review signals before
+    canonical field priority, confidence, and semantic report-period recency.
     Candidate payloads are hydrated with one batch baseline lookup rather than one
     query per selected row.
     """
@@ -1234,6 +1349,14 @@ def list_decision_candidates(
                        ROW_NUMBER() OVER (
                            PARTITION BY candidate.category
                            ORDER BY
+                               CASE WHEN candidate.category='valuation_assumption'
+                                   THEN investment_decision_field_priority(
+                                       candidate.category,
+                                       candidate.field_key,
+                                       candidate.field_name
+                                   )
+                                   ELSE 0
+                               END ASC,
                                CASE WHEN current_field.candidate_id IS NULL
                                    THEN 0 ELSE 1 END DESC,
                                CASE WHEN candidate.status='verified'
@@ -2020,6 +2143,121 @@ def _comparison(
     return baseline_value, absolute, absolute / abs(baseline_value), "comparable"
 
 
+def _canonical_post_metric_key(category: Any, field_key: Any, field_name: Any = "") -> str:
+    """Collapse parser aliases into one stable metric identity for post tracking."""
+
+    normalized_category = str(category or "").strip().lower()
+    normalized_key = str(field_key or "").strip().lower().replace("-", "_")
+    suffix = normalized_key.rsplit(".", 1)[-1]
+    normalized_name = unicodedata.normalize("NFKC", str(field_name or "")).casefold()
+    if normalized_category == "financial_metric":
+        if (
+            suffix in {"gross_margin", "gross_profit_margin", "storage_gross_margin"}
+            or "毛利率" in normalized_name
+        ):
+            return "financial_metric.gross_margin"
+        if (
+            suffix in {"unit_profit", "profit_per_wh", "storage_unit_profit"}
+            or "单位盈利" in normalized_name
+        ):
+            return "financial_metric.unit_profit"
+    if normalized_category == "valuation_assumption":
+        if suffix in {"target_price", "price_target", "fair_value", "fair_value_per_share"}:
+            return "valuation_assumption.fair_value_per_share"
+        if suffix in {"wacc", "weighted_average_cost_of_capital"}:
+            return "valuation_assumption.wacc"
+        if suffix in {"terminal_growth", "terminal_growth_rate"}:
+            return "valuation_assumption.terminal_growth"
+    if normalized_category == "invalidation_condition":
+        if "gross_margin" in suffix or "毛利率" in normalized_name:
+            return "financial_metric.gross_margin"
+        if "unit_profit" in suffix or "单位盈利" in normalized_name:
+            return "financial_metric.unit_profit"
+    return normalized_key
+
+
+def _normalized_scope(value: Any) -> str:
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(value or "")).casefold())
+
+
+def _match_baseline_field(
+    baseline_fields: list[sqlite3.Row], candidate: dict[str, Any]
+) -> sqlite3.Row | None:
+    """Match a later period to the same baseline metric without making period part of identity."""
+
+    exact_identity = (
+        candidate["category"],
+        candidate["field_key"],
+        candidate["report_period"],
+        candidate["scope"],
+    )
+    for field in baseline_fields:
+        if (
+            str(field["category"]),
+            str(field["field_key"]),
+            str(field["report_period"]),
+            str(field["scope"]),
+        ) == exact_identity:
+            return field
+
+    candidate_key = _canonical_post_metric_key(
+        candidate["category"], candidate["field_key"], candidate["field_name"]
+    )
+    compatible = [
+        field
+        for field in baseline_fields
+        if str(field["category"]) == candidate["category"]
+        and _canonical_post_metric_key(field["category"], field["field_key"], field["field_name"])
+        == candidate_key
+    ]
+    if not compatible:
+        return None
+    candidate_scope = _normalized_scope(candidate["scope"])
+    scoped = [
+        field
+        for field in compatible
+        if _normalized_scope(field["scope"]) == candidate_scope
+        or not candidate_scope
+        or not _normalized_scope(field["scope"])
+    ]
+    if len(scoped) == 1:
+        return scoped[0]
+    return compatible[0] if len(compatible) == 1 else None
+
+
+def _align_percent_candidate(
+    candidate: dict[str, Any], baseline_field: sqlite3.Row | None
+) -> dict[str, Any]:
+    """Align ratio-style parser output with a percentage-point baseline when unambiguous."""
+
+    if baseline_field is None or candidate["value_numeric"] is None:
+        return candidate
+    unit = str(candidate["unit"] or baseline_field["unit"] or "").strip().casefold()
+    if unit not in {"%", "percent", "percentage", "pct"}:
+        return candidate
+    baseline_value = _validate_numeric(baseline_field["value_numeric"])
+    latest_value = _validate_numeric(candidate["value_numeric"])
+    if baseline_value is None or latest_value is None:
+        return candidate
+    aligned = latest_value
+    if abs(baseline_value) > 1 and abs(latest_value) <= 1:
+        aligned = latest_value * 100.0
+    elif abs(baseline_value) <= 1 and abs(latest_value) > 1:
+        aligned = latest_value / 100.0
+    if aligned == latest_value:
+        return candidate
+    metadata = dict(candidate.get("metadata") or {})
+    metadata.update(
+        {
+            "source_value_numeric": latest_value,
+            "post_comparison_scale": "ratio_to_percentage_points"
+            if abs(baseline_value) > 1
+            else "percentage_points_to_ratio",
+        }
+    )
+    return {**candidate, "value_numeric": aligned, "metadata": metadata}
+
+
 def _rule_is_triggered(rule: sqlite3.Row, observation: sqlite3.Row) -> bool:
     if not bool(rule["active"]) or str(observation["comparison_status"]) not in {
         "comparable",
@@ -2256,15 +2494,6 @@ def create_post_event(
             """,
             (baseline_version_id,),
         ).fetchall()
-        baseline_by_identity = {
-            (
-                str(field["category"]),
-                str(field["field_key"]),
-                str(field["report_period"]),
-                str(field["scope"]),
-            ): field
-            for field in baseline_fields
-        }
         for raw, candidate in zip(candidates, normalized_candidates, strict=True):
             supplied_candidate_id = raw.get("candidate_id")
             source_candidate_id = (
@@ -2272,14 +2501,8 @@ def create_post_event(
                 if supplied_candidate_id
                 else _generated_candidate_id(dataset_id, candidate)
             )
-            baseline_field = baseline_by_identity.get(
-                (
-                    candidate["category"],
-                    candidate["field_key"],
-                    candidate["report_period"],
-                    candidate["scope"],
-                )
-            )
+            baseline_field = _match_baseline_field(baseline_fields, candidate)
+            candidate = _align_percent_candidate(candidate, baseline_field)
             baseline_value, absolute, relative, comparison_status = _comparison(
                 candidate, baseline_field
             )
@@ -2409,6 +2632,338 @@ def list_alert_rules(collection_db: Path, dataset_id: str) -> list[dict[str, Any
             (dataset_id, target["current_baseline_version_id"]),
         ).fetchall()
         return [_rule_payload(row) for row in rows]
+
+
+def _metric_group(category: str) -> str:
+    return {
+        "valuation_assumption": "valuation",
+        "financial_metric": "operating",
+        "risk": "risk",
+        "invalidation_condition": "risk",
+        "investment_logic": "thesis",
+    }.get(category, "other")
+
+
+def _supporting_metric_tracking_key(category: str, metric_key: str, label: str) -> str:
+    suffix = str(metric_key or "").strip().lower().replace("-", "_")
+    mappings = {
+        "storage_demand_growth": "investment_logic.storage_demand_growth",
+        "storage_cagr": "investment_logic.storage_cagr",
+        "aidc_unit_profit_low": "financial_metric.unit_profit",
+        "aidc_unit_profit_high": "financial_metric.unit_profit",
+        "aidc_order": "investment_logic.aidc_order",
+        "gross_margin_low": "financial_metric.gross_margin",
+        "gross_margin_high": "financial_metric.gross_margin",
+        "unit_profit": "financial_metric.unit_profit",
+        "target_price_low": "valuation_assumption.fair_value_per_share",
+        "target_price_high": "valuation_assumption.fair_value_per_share",
+        "wacc": "valuation_assumption.wacc",
+        "terminal_growth": "valuation_assumption.terminal_growth",
+        "lithium_price_increase": "risk.lithium_price_increase",
+        "unit_profit_before": "financial_metric.unit_profit",
+        "unit_profit_stressed": "financial_metric.unit_profit",
+        "profit_reduction": "risk.profit_reduction",
+        "unit_profit_floor": "financial_metric.unit_profit",
+        "aidc_delivery_checkpoint": "investment_logic.aidc_delivery",
+    }
+    mapped = mappings.get(suffix)
+    if mapped:
+        return mapped
+    return _canonical_post_metric_key(category, f"{category}.{suffix}", label)
+
+
+def _metric_cadence(metric_key: str, unit: str) -> tuple[str, str]:
+    suffix = metric_key.rsplit(".", 1)[-1]
+    tracking_category = metric_key.split(".", 1)[0]
+    if tracking_category == "valuation_assumption" and suffix in {
+        "fair_value_per_share",
+        "target_price_low",
+        "target_price_high",
+    }:
+        return "daily", "market_price"
+    if tracking_category == "valuation_assumption" and suffix in {"wacc", "terminal_growth"}:
+        return "valuation_model", "valuation_model"
+    if unit == "年" or suffix in {"aidc_delivery", "aidc_delivery_checkpoint"}:
+        return "milestone", "announcement"
+    if tracking_category == "financial_metric":
+        return "report", "financial_report"
+    if tracking_category in {"risk", "invalidation_condition"}:
+        return "event", "announcement"
+    return "event", "research_material"
+
+
+def _metric_status(
+    *,
+    metric_key: str,
+    category: str,
+    comparison: str,
+    baseline_value: float,
+    latest_value: float | None,
+    cadence: str,
+) -> str:
+    if latest_value is None:
+        return "awaiting_update"
+    suffix = metric_key.rsplit(".", 1)[-1]
+    if cadence == "daily":
+        if suffix == "target_price_low":
+            return "reached" if latest_value >= baseline_value else "below_target"
+        if suffix == "target_price_high":
+            return "exceeded" if latest_value >= baseline_value else "within_range"
+        return "above_reference" if latest_value >= baseline_value else "below_reference"
+    if category in {"risk", "invalidation_condition"} and any(
+        token in suffix for token in ("shock", "increase", "reduction")
+    ):
+        return "breached" if latest_value >= baseline_value else "normal"
+    if comparison in {"floor", "range_lower", "absolute_below"} or "floor" in suffix:
+        return "breached" if latest_value < baseline_value else "normal"
+    if comparison in {"ceiling", "range_upper", "absolute_above"}:
+        return "breached" if latest_value > baseline_value else "normal"
+    if math.isclose(latest_value, baseline_value, rel_tol=1e-9, abs_tol=1e-12):
+        return "normal"
+    return "changed"
+
+
+def get_post_metric_links(collection_db: Path, dataset_id: str) -> dict[str, Any]:
+    """Return the live linkage between baseline metrics and post-investment data."""
+
+    with _connect(collection_db) as conn:
+        ensure_investment_tracking_schema(conn)
+        _target, baseline = _require_current_baseline(conn, dataset_id)
+        baseline_version_id = str(baseline["baseline_version_id"])
+        baseline_fields = conn.execute(
+            """
+            SELECT * FROM investment_baseline_fields
+            WHERE baseline_version_id=? ORDER BY sort_order, baseline_field_id
+            """,
+            (baseline_version_id,),
+        ).fetchall()
+        latest_snapshot = conn.execute(
+            """
+            SELECT * FROM investment_daily_snapshots
+            WHERE dataset_id=? ORDER BY trade_date DESC, snapshot_id DESC LIMIT 1
+            """,
+            (dataset_id,),
+        ).fetchone()
+        observation_rows = conn.execute(
+            """
+            SELECT observation.*, event.created_at AS event_created_at,
+                   event.report_period AS event_report_period, event.title AS event_title
+            FROM investment_post_observations observation
+            JOIN investment_post_events event ON event.event_id=observation.event_id
+            WHERE observation.dataset_id=? AND event.baseline_version_id=?
+            ORDER BY event.created_at DESC, observation.created_at DESC
+            """,
+            (dataset_id, baseline_version_id),
+        ).fetchall()
+        latest_observation_by_key: dict[str, sqlite3.Row] = {}
+        for row in observation_rows:
+            key = _canonical_post_metric_key(row["category"], row["field_key"], row["field_name"])
+            latest_observation_by_key.setdefault(key, row)
+
+        model_values: dict[str, dict[str, Any]] = {}
+        has_valuation_model = all(
+            _table_columns(conn, table_name)
+            for table_name in (
+                "valuation_model_series",
+                "valuation_model_versions",
+                "valuation_model_nodes",
+                "valuation_model_node_values",
+            )
+        )
+        model_row = (
+            conn.execute(
+                """
+                SELECT version.model_version_id, version.original_filename, version.created_at
+                FROM valuation_model_series series
+                JOIN valuation_model_versions version
+                  ON version.model_version_id=series.current_model_version_id
+                WHERE series.dataset_id=?
+                ORDER BY version.created_at DESC LIMIT 1
+                """,
+                (dataset_id,),
+            ).fetchone()
+            if has_valuation_model
+            else None
+        )
+        if model_row is not None and str(model_row["created_at"]) > str(baseline["confirmed_at"]):
+            for metric_key in ("wacc", "terminal_growth"):
+                value_row = conn.execute(
+                    """
+                    SELECT node.metric_key, value.value_numeric, value.unit,
+                           value.sheet_name, value.cell_ref
+                    FROM valuation_model_node_values value
+                    JOIN valuation_model_nodes node ON node.node_id=value.node_id
+                    WHERE value.model_version_id=? AND node.metric_key=?
+                      AND value.value_numeric IS NOT NULL
+                      AND TRIM(value.sheet_name)='DCF'
+                    ORDER BY value.cell_ref LIMIT 1
+                    """,
+                    (model_row["model_version_id"], metric_key),
+                ).fetchone()
+                if value_row is not None:
+                    value = float(value_row["value_numeric"])
+                    if str(value_row["unit"] or "").strip() == "%" and abs(value) <= 1:
+                        value *= 100.0
+                    model_values[f"valuation_assumption.{metric_key}"] = {
+                        "value": value,
+                        "period": "估值模型更新",
+                        "source": (
+                            f"{model_row['original_filename']} · "
+                            f"{str(value_row['sheet_name']).strip()}!{value_row['cell_ref']}"
+                        ),
+                    }
+
+        active_rule_ids = {
+            str(row["baseline_field_id"])
+            for row in conn.execute(
+                """
+                SELECT baseline_field_id FROM investment_alert_rules
+                WHERE dataset_id=? AND active=1
+                """,
+                (dataset_id,),
+            )
+        }
+
+        links: list[dict[str, Any]] = []
+        for field in baseline_fields:
+            category = str(field["category"])
+            raw_metrics: list[dict[str, Any]] = []
+            if field["value_numeric"] is not None:
+                raw_metrics.append(
+                    {
+                        "key": str(field["field_key"]),
+                        "label": str(field["field_name"]),
+                        "value": float(field["value_numeric"]),
+                        "unit": str(field["unit"]),
+                        "currency": str(field["currency"]),
+                        "role": "primary",
+                        "comparison": "",
+                        "top_level": True,
+                    }
+                )
+            metadata = _decode(field["metadata_json"], {})
+            supporting = metadata.get("numeric_metrics", []) if isinstance(metadata, dict) else []
+            if isinstance(supporting, list):
+                for item in supporting:
+                    if not isinstance(item, dict):
+                        continue
+                    value = _validate_numeric(item.get("value", item.get("value_numeric")))
+                    label = str(item.get("label") or "").strip()
+                    key = str(item.get("key") or "").strip()
+                    if value is None or not label or not key:
+                        continue
+                    raw_metrics.append(
+                        {
+                            "key": key,
+                            "label": label,
+                            "value": value,
+                            "unit": str(item.get("unit") or "").strip(),
+                            "currency": str(item.get("currency") or "").strip(),
+                            "role": str(item.get("role") or "supporting").strip(),
+                            "comparison": str(item.get("comparison") or "").strip(),
+                            "top_level": False,
+                        }
+                    )
+
+            for metric in raw_metrics:
+                raw_key = str(metric["key"])
+                tracking_key = (
+                    _canonical_post_metric_key(category, raw_key, metric["label"])
+                    if metric["top_level"]
+                    else _supporting_metric_tracking_key(category, raw_key, metric["label"])
+                )
+                cadence, source_type = _metric_cadence(tracking_key, metric["unit"])
+                latest_value: float | None = None
+                latest_period = ""
+                latest_source = ""
+                if cadence == "daily" and latest_snapshot is not None:
+                    latest_value = float(latest_snapshot["close"])
+                    latest_period = str(latest_snapshot["trade_date"])
+                    latest_source = str(latest_snapshot["source"] or "每日行情")
+                elif tracking_key in model_values:
+                    model_value = model_values[tracking_key]
+                    latest_value = float(model_value["value"])
+                    latest_period = str(model_value["period"])
+                    latest_source = str(model_value["source"])
+                else:
+                    observation = latest_observation_by_key.get(tracking_key)
+                    if observation is not None and observation["value_numeric"] is not None:
+                        latest_value = float(observation["value_numeric"])
+                        baseline_value = float(metric["value"])
+                        if str(metric["unit"]).strip() == "%":
+                            if abs(baseline_value) > 1 and abs(latest_value) <= 1:
+                                latest_value *= 100.0
+                            elif abs(baseline_value) <= 1 and abs(latest_value) > 1:
+                                latest_value /= 100.0
+                        latest_period = str(
+                            observation["report_period"]
+                            or observation["event_report_period"]
+                            or ""
+                        )
+                        latest_source = str(observation["event_title"] or "投后资料")
+
+                baseline_value = float(metric["value"])
+                absolute = latest_value - baseline_value if latest_value is not None else None
+                relative = (
+                    absolute / abs(baseline_value)
+                    if absolute is not None and baseline_value != 0
+                    else None
+                )
+                display_key = raw_key if "." in raw_key else f"{category}.{raw_key}"
+                link_digest = _digest(
+                    baseline_version_id,
+                    field["baseline_field_id"],
+                    raw_key,
+                )
+                links.append(
+                    {
+                        "link_id": f"iml_{link_digest}",
+                        "baseline_version_id": baseline_version_id,
+                        "parent_baseline_field_id": str(field["baseline_field_id"]),
+                        "category": category,
+                        "group": _metric_group(category),
+                        "metric_key": display_key,
+                        "tracking_key": tracking_key,
+                        "name": str(metric["label"]),
+                        "baseline_value": baseline_value,
+                        "latest_value": latest_value,
+                        "absolute_deviation": absolute,
+                        "relative_deviation": relative,
+                        "unit": str(metric["unit"]),
+                        "currency": str(metric["currency"]),
+                        "role": str(metric["role"]),
+                        "comparison": str(metric["comparison"]),
+                        "cadence": cadence,
+                        "source_type": source_type,
+                        "latest_period": latest_period,
+                        "latest_source": latest_source,
+                        "status": _metric_status(
+                            metric_key=display_key,
+                            category=category,
+                            comparison=str(metric["comparison"]),
+                            baseline_value=baseline_value,
+                            latest_value=latest_value,
+                            cadence=cadence,
+                        ),
+                        "rule_active": str(field["baseline_field_id"]) in active_rule_ids,
+                        "top_level": bool(metric["top_level"]),
+                    }
+                )
+
+        linked_count = sum(1 for item in links if item["latest_value"] is not None)
+        alert_count = sum(1 for item in links if item["status"] in {"breached", "exceeded"})
+        return {
+            "dataset_id": dataset_id,
+            "baseline_version_id": baseline_version_id,
+            "baseline_version_no": int(baseline["version_no"]),
+            "links": links,
+            "summary": {
+                "metric_count": len(links),
+                "linked_count": linked_count,
+                "awaiting_count": len(links) - linked_count,
+                "alert_count": alert_count,
+            },
+        }
 
 
 def put_alert_rule(
@@ -2604,11 +3159,7 @@ def _copy_alert_rules_to_new_baseline(
     fields_by_source_id = {
         str(source_field_id): field
         for field in new_fields
-        if (
-            source_field_id := _decode(field["metadata_json"], {}).get(
-                "source_baseline_field_id"
-            )
-        )
+        if (source_field_id := _decode(field["metadata_json"], {}).get("source_baseline_field_id"))
     }
     fields_by_identity = {
         (
@@ -2782,9 +3333,7 @@ def revise_baseline(
 ) -> dict[str, Any]:
     """Create a revised current baseline without mutating a confirmed version."""
 
-    base_id = _validate_identifier(
-        base_baseline_version_id, "base_baseline_version_id"
-    )
+    base_id = _validate_identifier(base_baseline_version_id, "base_baseline_version_id")
     reason = _clean_required(change_reason, "change_reason", max_length=4_000)
     if not isinstance(field_updates, list) or not field_updates:
         raise ValueError("at least one baseline field update is required")
@@ -2800,12 +3349,9 @@ def revise_baseline(
         unexpected = set(item) - allowed
         if unexpected:
             raise ValueError(
-                "unsupported baseline revision fields: "
-                f"{', '.join(sorted(unexpected))}"
+                f"unsupported baseline revision fields: {', '.join(sorted(unexpected))}"
             )
-        field_id = _validate_identifier(
-            item.get("baseline_field_id"), "baseline_field_id"
-        )
+        field_id = _validate_identifier(item.get("baseline_field_id"), "baseline_field_id")
         if field_id in seen_field_ids:
             raise ValueError(f"duplicate baseline_field_id: {field_id}")
         changes = {key: item[key] for key in BASELINE_REVISION_FIELDS if key in item}
@@ -2850,9 +3396,7 @@ def revise_baseline(
             """,
             (base_id,),
         ).fetchall()
-        fields_by_id = {
-            str(field["baseline_field_id"]): field for field in baseline_fields
-        }
+        fields_by_id = {str(field["baseline_field_id"]): field for field in baseline_fields}
         normalized_by_field_id: dict[str, dict[str, Any]] = {}
         changed_field_ids: set[str] = set()
         for field_id, changes in parsed_updates:
@@ -2899,8 +3443,7 @@ def revise_baseline(
                 )
             normalized_by_field_id[field_id] = normalized
             if any(
-                normalized[key] != normalized_original[key]
-                for key in BASELINE_REVISION_FIELDS
+                normalized[key] != normalized_original[key] for key in BASELINE_REVISION_FIELDS
             ):
                 changed_field_ids.add(field_id)
 
@@ -2930,9 +3473,7 @@ def revise_baseline(
         for field in baseline_fields:
             field_id = str(field["baseline_field_id"])
             candidate_id = f"ifc_revision_{_digest(revision_fingerprint, field_id)}"
-            candidate_payload = _candidate_from_baseline_field(
-                field, candidate_id=candidate_id
-            )
+            candidate_payload = _candidate_from_baseline_field(field, candidate_id=candidate_id)
             if field_id in normalized_by_field_id:
                 normalized = normalized_by_field_id[field_id]
                 for key in BASELINE_REVISION_FIELDS:
@@ -2973,9 +3514,7 @@ def revise_baseline(
         )
         revised_id = str(revised["baseline_version_id"])
         if revised_id == base_id:
-            raise InvestmentTrackingConflictError(
-                "baseline revision did not create a new version"
-            )
+            raise InvestmentTrackingConflictError("baseline revision did not create a new version")
         _copy_alert_rules_to_new_baseline(
             conn,
             dataset_id,
@@ -3179,9 +3718,7 @@ def create_post_judgment(
         return _judgment_payload(judgment)
 
 
-def _daily_settings_payload(
-    row: sqlite3.Row | None, dataset_id: str
-) -> dict[str, Any]:
+def _daily_settings_payload(row: sqlite3.Row | None, dataset_id: str) -> dict[str, Any]:
     payload = {
         "dataset_id": dataset_id,
         **DEFAULT_DAILY_SETTINGS,
@@ -3244,9 +3781,7 @@ def _daily_snapshot_payload(row: sqlite3.Row | None) -> dict[str, Any] | None:
         "unrealized_pnl": row["unrealized_pnl"],
         "position_return_pct": position_return_pct,
         "cost_drawdown_pct": (
-            min(float(position_return_pct), 0.0)
-            if position_return_pct is not None
-            else None
+            min(float(position_return_pct), 0.0) if position_return_pct is not None else None
         ),
         "target_gap_pct": row["target_gap_pct"],
         "peak_close": row["peak_close"],
@@ -3317,9 +3852,7 @@ def _daily_alert(
         "type": alert_type,
         "title": titles.get(alert_type, "日频预警"),
         "severity": (
-            "critical"
-            if threshold_pct > 0 and abs(actual_pct) >= threshold_pct * 2
-            else "warning"
+            "critical" if threshold_pct > 0 and abs(actual_pct) >= threshold_pct * 2 else "warning"
         ),
         "actual_pct": actual_pct,
         "actual_value": actual_pct,
@@ -3342,9 +3875,7 @@ def _derived_daily_values(
     change_pct = reported_change_pct
     if prev_close is not None and prev_close > 0:
         change_pct = (close - prev_close) / prev_close * 100.0
-    max_drawdown_pct = (
-        (close - peak_close) / peak_close * 100.0 if peak_close > 0 else None
-    )
+    max_drawdown_pct = (close - peak_close) / peak_close * 100.0 if peak_close > 0 else None
     buy_cost = settings.get("buy_cost")
     position_quantity = settings.get("position_quantity")
     invested_amount = settings.get("invested_amount")
@@ -3383,10 +3914,7 @@ def _derived_daily_values(
                 "daily_change",
                 actual_pct=change_pct,
                 threshold_pct=float(daily_threshold),
-                message=(
-                    f"日涨跌幅 {change_pct:.2f}% 已超过阈值 "
-                    f"{float(daily_threshold):.2f}%"
-                ),
+                message=(f"日涨跌幅 {change_pct:.2f}% 已超过阈值 {float(daily_threshold):.2f}%"),
             )
         )
     cost_threshold = settings.get("cost_drawdown_threshold_pct")
@@ -3559,9 +4087,7 @@ def put_daily_settings(
         merged["position_quantity"] = _daily_number(
             merged["position_quantity"], "position_quantity"
         )
-        merged["invested_amount"] = _daily_number(
-            merged["invested_amount"], "invested_amount"
-        )
+        merged["invested_amount"] = _daily_number(merged["invested_amount"], "invested_amount")
         merged["target_price"] = _daily_number(
             merged["target_price"], "target_price", positive=True
         )
@@ -3651,21 +4177,17 @@ def list_daily_snapshots(
         rows = conn.execute(
             f"""
             SELECT * FROM investment_daily_snapshots
-            WHERE {' AND '.join(clauses)}
+            WHERE {" AND ".join(clauses)}
             ORDER BY trade_date DESC, snapshot_id DESC LIMIT ?
             """,
             params,
         ).fetchall()
     return [
-        payload
-        for row in reversed(rows)
-        if (payload := _daily_snapshot_payload(row)) is not None
+        payload for row in reversed(rows) if (payload := _daily_snapshot_payload(row)) is not None
     ]
 
 
-def get_latest_daily_snapshot(
-    collection_db: Path, dataset_id: str
-) -> dict[str, Any] | None:
+def get_latest_daily_snapshot(collection_db: Path, dataset_id: str) -> dict[str, Any] | None:
     with _connect(collection_db) as conn:
         ensure_investment_tracking_schema(conn)
         row = conn.execute(
@@ -3705,9 +4227,7 @@ def _normalized_daily_bar(value: Any) -> dict[str, Any] | None:
         "high": optional_number("high"),
         "low": optional_number("low"),
         "close": close,
-        "reported_change_pct": optional_number(
-            "change_pct", "changeRatio", "change_ratio"
-        ),
+        "reported_change_pct": optional_number("change_pct", "changeRatio", "change_ratio"),
         "volume": optional_number("volume"),
         "amount": optional_number("amount", "turnover"),
         "market_cap": optional_number("market_cap", "marketCap", "total_market_cap"),
@@ -3748,9 +4268,7 @@ def _market_clock(
     )
     local_now = (now or datetime.now(timezone.utc)).astimezone(market_timezone)
     requested = (
-        _parse_daily_date(trade_date, "trade_date")
-        if trade_date is not None
-        else local_now.date()
+        _parse_daily_date(trade_date, "trade_date") if trade_date is not None else local_now.date()
     )
     if trade_date is not None and requested > local_now.date():
         raise ValueError("trade_date must not be in the future for the target market")
@@ -3761,14 +4279,44 @@ def _market_clock(
         while effective.weekday() >= 5:
             effective -= timedelta(days=1)
         return effective, "weekend_backfill"
-    if requested == local_now.date() and local_now.time() < datetime.strptime(
-        market_close, "%H:%M"
-    ).time():
+    if (
+        requested == local_now.date()
+        and local_now.time() < datetime.strptime(market_close, "%H:%M").time()
+    ):
         effective = requested - timedelta(days=1)
         while effective.weekday() >= 5:
             effective -= timedelta(days=1)
         return effective, "market_not_closed"
     return requested, "closed"
+
+
+def _ensure_daily_settings_row(
+    conn: sqlite3.Connection,
+    dataset_id: str,
+    *,
+    now: str,
+) -> None:
+    """Persist defaults so manual sync attempts remain visible even before opt-in."""
+
+    conn.execute(
+        """
+        INSERT INTO investment_daily_settings
+            (dataset_id, enabled, buy_cost, position_quantity, invested_amount,
+             target_price, daily_change_threshold_pct,
+             cost_drawdown_threshold_pct, max_drawdown_threshold_pct,
+             last_sync_attempt_at, last_sync_status, created_at, updated_at)
+        VALUES (?, 0, NULL, NULL, NULL, NULL, ?, ?, ?, NULL, '', ?, ?)
+        ON CONFLICT(dataset_id) DO NOTHING
+        """,
+        (
+            dataset_id,
+            DEFAULT_DAILY_SETTINGS["daily_change_threshold_pct"],
+            DEFAULT_DAILY_SETTINGS["cost_drawdown_threshold_pct"],
+            DEFAULT_DAILY_SETTINGS["max_drawdown_threshold_pct"],
+            now,
+            now,
+        ),
+    )
 
 
 def _mark_daily_sync_attempt(
@@ -3780,6 +4328,7 @@ def _mark_daily_sync_attempt(
 ) -> None:
     with _connect(collection_db) as conn:
         ensure_investment_tracking_schema(conn)
+        _ensure_daily_settings_row(conn, dataset_id, now=attempted_at)
         conn.execute(
             """
             UPDATE investment_daily_settings
@@ -3873,9 +4422,7 @@ def sync_daily_snapshots(
             (dataset_id, effective_date.isoformat()),
         ).fetchone()
     if not ticker:
-        raise InvestmentTrackingConflictError(
-            "investment tracking target has no security code"
-        )
+        raise InvestmentTrackingConflictError("investment tracking target has no security code")
     if exact_row is not None and not force:
         status = (
             calendar_status
@@ -4101,6 +4648,7 @@ def sync_daily_snapshots(
                 update_from_date=min(affected_dates),
             )
         sync_status = "completed" if target_bar_available else "delayed_or_no_data"
+        _ensure_daily_settings_row(conn, dataset_id, now=attempted_at)
         conn.execute(
             """
             UPDATE investment_daily_settings
@@ -4192,9 +4740,7 @@ def sync_enabled_daily_snapshots(
             if last_status in {"no_data", "delayed_or_no_data"}:
                 interval_seconds = max(interval_seconds, int(no_data_backoff_seconds))
             elif last_status == "provider_error":
-                interval_seconds = max(
-                    interval_seconds, int(provider_error_backoff_seconds)
-                )
+                interval_seconds = max(interval_seconds, int(provider_error_backoff_seconds))
             elif last_status in {
                 "already_synced",
                 "weekend_backfill",

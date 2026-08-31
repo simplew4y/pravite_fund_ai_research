@@ -85,11 +85,18 @@ def test_claude_native_bundle_contains_private_fund_skills() -> None:
             "private-fund-node",
             "private-fund-report",
             "private-fund-report-update",
+            "private-fund-pre-investment-extraction",
+            "private-fund-risk-catalyst-tracking",
             "private-fund-valuation-impacts",
+            "private-fund-valuation-model-analysis",
             "private-fund-valuation-metrics",
         )
     }
     assert expected <= members
+    assert (
+        "skills/private-fund-pre-investment-extraction/references/output-schema.json"
+        in members
+    )
 
 
 def test_claude_native_bundle_loads_private_fund_surface(tmp_path: Path) -> None:
@@ -105,12 +112,20 @@ def test_claude_native_bundle_loads_private_fund_surface(tmp_path: Path) -> None
         "private-fund-node",
         "private-fund-report",
         "private-fund-report-update",
+        "private-fund-pre-investment-extraction",
+        "private-fund-risk-catalyst-tracking",
         "private-fund-valuation-impacts",
+        "private-fund-valuation-model-analysis",
         "private-fund-valuation-metrics",
     }
     assert {tool.name for tool in spec.tools.builtins} >= {
         "private_fund_dataset_status",
         "private_fund_knowledge_status",
+        "private_fund_valuation_workbook_list",
+        "private_fund_valuation_workbook_search",
+        "private_fund_valuation_read_range",
+        "private_fund_valuation_formula_trace",
+        "private_fund_valuation_eps_sensitivity",
         "private_fund_dataset_search",
         "private_fund_source_detail",
         "private_fund_dataset_memo",
@@ -146,11 +161,19 @@ def test_pi_native_bundle_is_global_orchestrator_with_research_memory(
         "private-fund-node",
         "private-fund-report",
         "private-fund-report-update",
+        "private-fund-pre-investment-extraction",
+        "private-fund-risk-catalyst-tracking",
         "private-fund-valuation-impacts",
+        "private-fund-valuation-model-analysis",
         "private-fund-valuation-metrics",
     }
     assert {tool.name for tool in spec.tools.builtins} >= {
         "private_fund_dataset_status",
+        "private_fund_valuation_workbook_list",
+        "private_fund_valuation_workbook_search",
+        "private_fund_valuation_read_range",
+        "private_fund_valuation_formula_trace",
+        "private_fund_valuation_eps_sensitivity",
         "private_fund_dataset_search",
         "private_fund_source_detail",
         "private_fund_dataset_memo",

@@ -128,6 +128,59 @@ def test_user_model_keys_are_encrypted_and_gateway_forces_saved_model(
     assert captured["api_key"] == "sk-alice-secret-value"
 
 
+def test_deepseek_anthropic_gateway_disables_reasoning_only_output(
+    monkeypatch: pytest.MonkeyPatch,
+    account_db: tuple[str, SqlAlchemyAccountStore],
+) -> None:
+    """Claude-compatible DeepSeek requests reserve the turn for visible text."""
+
+    db_url, _store = account_db
+    master_key = bytes(range(32))
+    monkeypatch.setenv("OMNIGENT_USER_SECRETS_KEY", master_key.hex())
+    UserLlmConfigStore(db_url, master_key=master_key).save(
+        "alice@example.com",
+        UserLlmConfig(
+            preset="custom",
+            provider="custom_openai",
+            base_url="https://api.deepseek.com/v1",
+            model="deepseek-v4-pro",
+            api_key="sk-alice-secret-value",
+        ),
+    )
+    captured: dict[str, object] = {}
+
+    async def fake_messages(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {
+            "id": "message-1",
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "text", "text": "可见答案"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 10, "output_tokens": 4},
+        }
+
+    monkeypatch.setattr("litellm.anthropic_messages", fake_messages)
+    app = FastAPI()
+    app.include_router(create_user_llm_gateway_router(db_url), prefix="/llm")
+    token = issue_user_llm_token("alice@example.com", "conv-deepseek")
+    with TestClient(app) as client:
+        response = client.post(
+            "/llm/v1/messages",
+            headers={"authorization": f"Bearer {token}"},
+            json={
+                "model": "ignored",
+                "max_tokens": 4096,
+                "messages": [{"role": "user", "content": "分析模型"}],
+                "thinking": {"type": "adaptive"},
+            },
+        )
+
+    assert response.status_code == 200
+    assert "thinking" not in captured
+    assert captured["extra_body"] == {"thinking": {"type": "disabled"}}
+
+
 def test_platform_model_token_is_encrypted_and_gateway_never_falls_back_to_byok(
     monkeypatch: pytest.MonkeyPatch,
     account_db: tuple[str, SqlAlchemyAccountStore],

@@ -6,6 +6,7 @@ import {
   extractPrivateFundInvestmentCandidates,
   extractPrivateFundInvestmentPostEvent,
   getCurrentPrivateFundInvestmentBaseline,
+  getPrivateFundInvestmentMetricLinks,
   getLatestPrivateFundInvestmentDailySnapshot,
   getPrivateFundInvestmentDailySettings,
   getPrivateFundInvestmentTarget,
@@ -54,6 +55,8 @@ export const privateFundInvestmentTrackingKeys = {
     [...privateFundInvestmentTrackingKeys.all(datasetId), "post-events"] as const,
   postRules: (datasetId: string | null | undefined) =>
     [...privateFundInvestmentTrackingKeys.all(datasetId), "post-rules"] as const,
+  metricLinks: (datasetId: string | null | undefined) =>
+    [...privateFundInvestmentTrackingKeys.all(datasetId), "metric-links"] as const,
   dailySettings: (datasetId: string | null | undefined) =>
     [...privateFundInvestmentTrackingKeys.all(datasetId), "daily-settings"] as const,
   dailySnapshots: (
@@ -77,6 +80,9 @@ export function usePrivateFundInvestmentCandidates(datasetId: string | null | un
     queryKey: privateFundInvestmentTrackingKeys.candidates(datasetId),
     queryFn: () => listPrivateFundInvestmentCandidates(datasetId!),
     enabled: Boolean(datasetId),
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -109,6 +115,15 @@ export function usePrivateFundInvestmentPostRules(datasetId: string | null | und
     queryKey: privateFundInvestmentTrackingKeys.postRules(datasetId),
     queryFn: () => listPrivateFundInvestmentPostRules(datasetId!),
     enabled: Boolean(datasetId),
+  });
+}
+
+export function usePrivateFundInvestmentMetricLinks(datasetId: string | null | undefined) {
+  return useQuery({
+    queryKey: privateFundInvestmentTrackingKeys.metricLinks(datasetId),
+    queryFn: () => getPrivateFundInvestmentMetricLinks(datasetId!),
+    enabled: Boolean(datasetId),
+    ...DAILY_QUERY_REFRESH_OPTIONS,
   });
 }
 
@@ -248,6 +263,9 @@ export function useRevisePrivateFundInvestmentBaseline(datasetId: string) {
         queryClient.invalidateQueries({
           queryKey: privateFundInvestmentTrackingKeys.postRules(datasetId),
         }),
+        queryClient.invalidateQueries({
+          queryKey: privateFundInvestmentTrackingKeys.metricLinks(datasetId),
+        }),
       ]);
     },
     onError: async (error) => {
@@ -283,6 +301,9 @@ export function useExtractPrivateFundInvestmentPostEvent(datasetId: string) {
         queryClient.invalidateQueries({
           queryKey: privateFundInvestmentTrackingKeys.postRules(datasetId),
         }),
+        queryClient.invalidateQueries({
+          queryKey: privateFundInvestmentTrackingKeys.metricLinks(datasetId),
+        }),
       ]);
     },
   });
@@ -312,6 +333,9 @@ export function useUpdatePrivateFundInvestmentPostRule(datasetId: string) {
       );
       await queryClient.invalidateQueries({
         queryKey: privateFundInvestmentTrackingKeys.postEvents(datasetId),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: privateFundInvestmentTrackingKeys.metricLinks(datasetId),
       });
     },
   });
@@ -360,6 +384,9 @@ export function useCreatePrivateFundInvestmentPostJudgment(datasetId: string) {
           queryKey: privateFundInvestmentTrackingKeys.postRules(datasetId),
         }),
         queryClient.invalidateQueries({
+          queryKey: privateFundInvestmentTrackingKeys.metricLinks(datasetId),
+        }),
+        queryClient.invalidateQueries({
           queryKey: privateFundInvestmentTrackingKeys.baselines(datasetId),
         }),
         queryClient.invalidateQueries({
@@ -388,6 +415,9 @@ export function useUpdatePrivateFundInvestmentDailySettings(datasetId: string) {
           queryKey: privateFundInvestmentTrackingKeys.latestDailySnapshot(datasetId),
         }),
         queryClient.invalidateQueries({
+          queryKey: privateFundInvestmentTrackingKeys.metricLinks(datasetId),
+        }),
+        queryClient.invalidateQueries({
           queryKey: [...privateFundInvestmentTrackingKeys.all(datasetId), "daily-snapshots"],
         }),
       ]);
@@ -412,6 +442,9 @@ export function useSyncPrivateFundInvestmentDailySnapshot(datasetId: string) {
         }),
         queryClient.invalidateQueries({
           queryKey: [...privateFundInvestmentTrackingKeys.all(datasetId), "daily-snapshots"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: privateFundInvestmentTrackingKeys.metricLinks(datasetId),
         }),
       ]);
     },

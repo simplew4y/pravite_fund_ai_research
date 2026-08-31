@@ -188,6 +188,26 @@ def _create_private_fund_knowledge_status(config: dict[str, str]) -> Tool:
     return _create_private_fund_tool("private_fund_knowledge_status")
 
 
+def _create_private_fund_valuation_workbook_list(config: dict[str, str]) -> Tool:
+    return _create_private_fund_tool("private_fund_valuation_workbook_list")
+
+
+def _create_private_fund_valuation_workbook_search(config: dict[str, str]) -> Tool:
+    return _create_private_fund_tool("private_fund_valuation_workbook_search")
+
+
+def _create_private_fund_valuation_read_range(config: dict[str, str]) -> Tool:
+    return _create_private_fund_tool("private_fund_valuation_read_range")
+
+
+def _create_private_fund_valuation_formula_trace(config: dict[str, str]) -> Tool:
+    return _create_private_fund_tool("private_fund_valuation_formula_trace")
+
+
+def _create_private_fund_valuation_eps_sensitivity(config: dict[str, str]) -> Tool:
+    return _create_private_fund_tool("private_fund_valuation_eps_sensitivity")
+
+
 def _create_private_fund_dataset_search(config: dict[str, str]) -> Tool:
     """Build the private-fund evidence search tool for runner-local dispatch."""
     return _create_private_fund_tool("private_fund_dataset_search")
@@ -263,6 +283,11 @@ _BUILTIN_REGISTRY: dict[str, _BuiltinFactory | None] = {
     "export_agent": _create_export_agent,
     "private_fund_dataset_status": _create_private_fund_dataset_status,
     "private_fund_knowledge_status": _create_private_fund_knowledge_status,
+    "private_fund_valuation_workbook_list": _create_private_fund_valuation_workbook_list,
+    "private_fund_valuation_workbook_search": _create_private_fund_valuation_workbook_search,
+    "private_fund_valuation_read_range": _create_private_fund_valuation_read_range,
+    "private_fund_valuation_formula_trace": _create_private_fund_valuation_formula_trace,
+    "private_fund_valuation_eps_sensitivity": _create_private_fund_valuation_eps_sensitivity,
     "private_fund_dataset_search": _create_private_fund_dataset_search,
     "private_fund_source_detail": _create_private_fund_source_detail,
     "private_fund_dataset_memo": _create_private_fund_dataset_memo,

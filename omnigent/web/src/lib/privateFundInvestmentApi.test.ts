@@ -9,6 +9,7 @@ import {
   getCurrentPrivateFundInvestmentBaseline,
   getLatestPrivateFundInvestmentDailySnapshot,
   getPrivateFundInvestmentDailySettings,
+  getPrivateFundInvestmentMetricLinks,
   getPrivateFundInvestmentTarget,
   listPrivateFundInvestmentDailySnapshots,
   listPrivateFundInvestmentBaselines,
@@ -502,6 +503,71 @@ describe("private-fund investment tracking API", () => {
     );
     expect(result.event.eventId).toBe("event-2025-report");
     expect(result.baseline).toBeNull();
+  });
+
+  it("maps the pre-to-post metric linkage overview", async () => {
+    vi.mocked(authenticatedFetch).mockResolvedValueOnce(
+      response({
+        dataset_id: "sungrow",
+        baseline_version_id: "baseline-v3",
+        baseline_version_no: 3,
+        links: [
+          {
+            link_id: "link-fair-value",
+            baseline_version_id: "baseline-v3",
+            parent_baseline_field_id: "baseline-field-valuation",
+            category: "valuation_assumption",
+            group: "valuation",
+            metric_key: "valuation_assumption.fair_value_per_share",
+            tracking_key: "valuation_assumption.fair_value_per_share",
+            name: "DCF每股合理价值",
+            baseline_value: 107.3216,
+            latest_value: 111.5,
+            absolute_deviation: 4.1784,
+            relative_deviation: 0.038933,
+            unit: "元/股",
+            currency: "CNY",
+            role: "primary",
+            comparison: "",
+            cadence: "daily",
+            source_type: "market_price",
+            latest_period: "2026-08-24",
+            latest_source: "ifind",
+            status: "above_reference",
+            rule_active: true,
+            top_level: true,
+          },
+        ],
+        summary: {
+          metric_count: 1,
+          linked_count: 1,
+          awaiting_count: 0,
+          alert_count: 0,
+        },
+      }),
+    );
+
+    const linkage = await getPrivateFundInvestmentMetricLinks("sungrow");
+
+    expect(linkage).toMatchObject({
+      baselineVersionId: "baseline-v3",
+      baselineVersionNo: 3,
+      summary: { metricCount: 1, linkedCount: 1, awaitingCount: 0, alertCount: 0 },
+      links: [
+        {
+          linkId: "link-fair-value",
+          parentBaselineFieldId: "baseline-field-valuation",
+          baselineValue: 107.3216,
+          latestValue: 111.5,
+          latestPeriod: "2026-08-24",
+          ruleActive: true,
+          topLevel: true,
+        },
+      ],
+    });
+    expect(authenticatedFetch).toHaveBeenCalledWith(
+      "/v1/private-fund/projects/sungrow/investment-tracking/metric-links",
+    );
   });
 
   it("maps daily settings aliases and writes the canonical snake_case contract", async () => {

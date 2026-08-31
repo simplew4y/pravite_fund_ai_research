@@ -30,6 +30,7 @@ const ACTIVE_BATCH_STATUSES = new Set([
   "routed",
   "index_queued",
   "indexing",
+  "extracting",
 ]);
 
 const ACTIVE_ITEM_STATUSES = new Set([
@@ -39,6 +40,7 @@ const ACTIVE_ITEM_STATUSES = new Set([
   "routed",
   "index_queued",
   "indexing",
+  "extracting",
 ]);
 
 function isActiveBatch(batch: PrivateFundGlobalUploadBatch | null): boolean {
@@ -48,6 +50,9 @@ function isActiveBatch(batch: PrivateFundGlobalUploadBatch | null): boolean {
 function completedMessage(batch: PrivateFundGlobalUploadBatch, t: TFunction): string {
   if (batch.status === "needs_review") return t("globalUpload.reviewComplete");
   if (batch.status === "completed") return t("globalUpload.allComplete");
+  if (batch.status === "completed_with_warnings") {
+    return t("globalUpload.completedWithWarnings");
+  }
   return t("globalUpload.processFinished");
 }
 
@@ -197,7 +202,9 @@ export function usePrivateFundGlobalUpload() {
       }
       setBatch(null);
       setMessage(
-        skipped > 0 ? t("globalUpload.skipped", { count: skipped }) : t("globalUpload.uploadStarted"),
+        skipped > 0
+          ? t("globalUpload.skipped", { count: skipped })
+          : t("globalUpload.uploadStarted"),
       );
       uploadMutation.mutate(supported);
     },

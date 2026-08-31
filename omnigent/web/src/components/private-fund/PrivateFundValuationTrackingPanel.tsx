@@ -179,64 +179,311 @@ function formatUpside(value: number | null): string {
   }).format(value);
 }
 
-export function PriceComparisonCard({ price }: { price: PrivateFundValuationPriceComparison }) {
-  const items = [
+type TargetScenario = {
+  key: "upside" | "base" | "downside" | "scenario";
+  label: string;
+  value: number;
+  latestUpside: number | null;
+  period: string;
+  source: string;
+  sourceCells: string[];
+  scenario: string;
+  derivationLabel: string;
+  assumptionName: string;
+  assumptionValue: number | null;
+  pbvImplied: number | null;
+};
+
+type BvpsValue = {
+  value: number;
+  period: string;
+  source: string;
+};
+
+function comparisonBvps(price: PrivateFundValuationPriceComparison): BvpsValue | null {
+  const raw = price.metadata.bvps;
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  const value = typeof row.value === "number" ? row.value : Number(row.value);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return {
+    value,
+    period: String(row.period ?? ""),
+    source: String(row.source ?? ""),
+  };
+}
+
+function scenarioKind(value: string): TargetScenario["key"] {
+  const normalized = value.trim().toLowerCase();
+  if (/bull|upside|optimistic|乐观|上行/.test(normalized)) return "upside";
+  if (/bear|downside|pessimistic|悲观|下行/.test(normalized)) return "downside";
+  if (/base|central|基准|中性/.test(normalized)) return "base";
+  return "scenario";
+}
+
+function targetScenarios(price: PrivateFundValuationPriceComparison): TargetScenario[] {
+  const bvps = comparisonBvps(price);
+  const raw = Array.isArray(price.metadata.target_scenarios) ? price.metadata.target_scenarios : [];
+  const parsed = raw.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    const value = typeof row.value === "number" ? row.value : Number(row.value);
+    if (!Number.isFinite(value)) return [];
+    const scenario = String(row.scenario ?? "");
+    const latestUpside =
+      typeof row.latest_upside === "number"
+        ? row.latest_upside
+        : price.latestClose && price.latestClose !== 0
+          ? value / price.latestClose - 1
+          : null;
+    const key = scenarioKind(scenario);
+    const source = String(row.source ?? "");
+    const sourceCells = Array.isArray(row.source_cells)
+      ? row.source_cells.map((cell) => String(cell)).filter(Boolean)
+      : source
+        ? [source]
+        : [];
+    const assumptionValue =
+      typeof row.assumption_value === "number"
+        ? row.assumption_value
+        : Number.isFinite(Number(row.assumption_value))
+          ? Number(row.assumption_value)
+          : null;
+    const suppliedPbv =
+      typeof row.pbv_implied === "number" ? row.pbv_implied : Number(row.pbv_implied);
+    return [
+      {
+        key,
+        label:
+          key === "upside"
+            ? "乐观"
+            : key === "downside"
+              ? "悲观"
+              : key === "base"
+                ? "基准"
+                : scenario || "模型",
+        value,
+        latestUpside,
+        period: String(row.period ?? ""),
+        source,
+        sourceCells,
+        scenario,
+        derivationLabel: String(row.derivation_label ?? ""),
+        assumptionName: String(row.assumption_name ?? ""),
+        assumptionValue,
+        pbvImplied: Number.isFinite(suppliedPbv) ? suppliedPbv : bvps ? value / bvps.value : null,
+      } satisfies TargetScenario,
+    ];
+  });
+  if (parsed.length) return parsed.sort((left, right) => right.value - left.value);
+  if (price.targetPrice === null) return [];
+  return [
     {
-      label: "模型目标价",
-      value: formatPrice(price.targetPrice, price.currency),
-      meta: price.targetSource,
+      key: "base",
+      label: "基准",
+      value: price.targetPrice,
+      latestUpside: price.latestUpside,
+      period: String(price.metadata.target_period ?? ""),
+      source: price.targetSource,
+      sourceCells: price.targetSource ? [price.targetSource] : [],
+      scenario: String(price.metadata.target_scenario ?? ""),
+      derivationLabel: "单一目标价",
+      assumptionName: "",
+      assumptionValue: null,
+      pbvImplied: bvps ? price.targetPrice / bvps.value : null,
     },
-    {
-      label: "估值日收盘",
-      value: formatPrice(price.benchmarkClose, price.currency),
-      meta: formatTime(price.benchmarkTradeDate || price.valuationDate),
-    },
-    {
-      label: "估值日隐含空间",
-      value: formatUpside(price.impliedUpside),
-      meta: "目标价 ÷ 收盘价 − 1",
-    },
-    {
-      label: "最新收盘",
-      value: formatPrice(price.latestClose, price.currency),
-      meta: formatTime(price.latestTradeDate),
-    },
-    { label: "当前剩余空间", value: formatUpside(price.latestUpside), meta: "目标价 ÷ 最新价 − 1" },
   ];
+}
+
+function scenarioBasis(scenario: TargetScenario): string {
+  const assumption =
+    scenario.assumptionName && scenario.assumptionValue !== null
+      ? `${scenario.assumptionName} ${(scenario.assumptionValue * 100).toFixed(1)}%`
+      : "";
+  const sources = scenario.sourceCells.length ? scenario.sourceCells.join(" + ") : scenario.source;
+  return [
+    scenario.period || "期间未注明",
+    scenario.derivationLabel,
+    assumption,
+    sources || "模型目标价",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+export function PriceComparisonCard({ price }: { price: PrivateFundValuationPriceComparison }) {
+  const scenarios = targetScenarios(price);
+  const bvps = comparisonBvps(price);
+  const ratioValue =
+    typeof price.metadata.upside_to_downside === "number"
+      ? price.metadata.upside_to_downside
+      : Number.NaN;
+  const calculatedRatio = (() => {
+    const moves = scenarios
+      .map((item) => item.latestUpside)
+      .filter((value): value is number => value !== null);
+    const upside = moves.filter((value) => value > 0);
+    const downside = moves.filter((value) => value < 0);
+    return upside.length && downside.length
+      ? Math.max(...upside) / Math.abs(Math.min(...downside))
+      : null;
+  })();
+  const riskReward = Number.isFinite(ratioValue) ? ratioValue : calculatedRatio;
+  const allPrices = [price.latestClose, ...scenarios.map((item) => item.value)].filter(
+    (value): value is number => value !== null && Number.isFinite(value),
+  );
+  const minimum = allPrices.length ? Math.min(...allPrices) : 0;
+  const maximum = allPrices.length ? Math.max(...allPrices) : 1;
+  const position = (value: number) =>
+    `${((value - minimum) / Math.max(maximum - minimum, 1)) * 100}%`;
   return (
     <section
-      aria-label="目标价与市场价格对比"
+      aria-label="情景估值与风险收益"
       className="overflow-hidden rounded-xl border border-[var(--pf-line)] bg-[var(--pf-panel-raised)] shadow-sm"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--pf-line)] bg-[var(--pf-panel-subtle)] px-4 py-2.5">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--pf-line)] px-5 pb-4 pt-4">
         <div>
-          <h2 className="text-xs font-semibold text-[var(--pf-ink)]">目标价与真实价格</h2>
-          <p className="mt-0.5 text-[9px] text-[var(--pf-ink-muted)]">
-            原始收盘价（不复权）· {price.provider || "AKShare"} {price.providerSymbol}
+          <h2 className="text-sm font-semibold tracking-tight text-[var(--pf-ink)]">
+            情景估值与风险收益
+          </h2>
+          <p className="mt-1 text-[10px] text-[var(--pf-ink-muted)]">
+            当前价格映射至模型目标价 · {price.provider || "AKShare"} {price.providerSymbol}
           </p>
         </div>
-        <span className="rounded-full border border-[var(--pf-line)] px-2 py-0.5 text-[9px] text-[var(--pf-ink-muted)]">
-          {price.status === "completed"
-            ? "已对比"
-            : price.status === "failed"
-              ? "查询失败"
-              : "待补充"}
-        </span>
+        <div className="text-right">
+          <p className="text-[9px] font-medium text-[var(--pf-ink-muted)]">Upside / Downside</p>
+          <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[var(--pf-ink)]">
+            {riskReward === null ? "—" : `${riskReward.toFixed(1)} : 1`}
+          </p>
+        </div>
       </div>
-      <div className="grid gap-px bg-[var(--pf-line)] sm:grid-cols-2 xl:grid-cols-5">
-        {items.map((item) => (
-          <div className="bg-[var(--pf-panel-raised)] px-4 py-3" key={item.label}>
-            <p className="text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--pf-ink-muted)]">
-              {item.label}
+      <div className="grid gap-0 lg:grid-cols-[minmax(220px,0.72fr)_minmax(0,1.28fr)]">
+        <div className="border-b border-[var(--pf-line)] p-5 lg:border-b-0 lg:border-r">
+          <p className="text-[9px] font-medium tracking-[0.08em] text-[var(--pf-ink-muted)]">
+            最新收盘
+          </p>
+          <p className="mt-1 font-mono text-2xl font-semibold tracking-tight tabular-nums text-[var(--pf-ink)]">
+            {formatPrice(price.latestClose, price.currency)}
+          </p>
+          <p className="mt-1 text-[10px] text-[var(--pf-ink-muted)]">
+            {formatTime(price.latestTradeDate)}
+          </p>
+          {bvps ? (
+            <div className="mt-4 rounded-lg border border-[var(--pf-line)] bg-[var(--pf-panel-subtle)] px-3 py-2.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-[9px] font-semibold text-[var(--pf-ink-muted)]">
+                  BVPS · {bvps.period || "期间未注明"}
+                </p>
+                <p className="font-mono text-sm font-semibold tabular-nums text-[var(--pf-ink)]">
+                  {formatPrice(bvps.value, price.currency)}
+                </p>
+              </div>
+              <p
+                className="mt-1 truncate text-[8px] text-[var(--pf-ink-muted)]"
+                title={bvps.source}
+              >
+                {bvps.source}
+              </p>
+            </div>
+          ) : (
+            <p className="mt-4 rounded-lg border border-dashed border-[var(--pf-line)] px-3 py-2 text-[9px] text-[var(--pf-ink-muted)]">
+              BVPS：模型未提供
             </p>
-            <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--pf-ink)]">
-              {item.value}
+          )}
+          <div className="mt-5 border-t border-[var(--pf-line)] pt-4 text-[10px] leading-5 text-[var(--pf-ink-secondary)]">
+            <p>
+              估值日收盘：
+              <span className="font-mono tabular-nums">
+                {formatPrice(price.benchmarkClose, price.currency)}
+              </span>
             </p>
-            <p className="mt-0.5 truncate text-[9px] text-[var(--pf-ink-muted)]">
-              {item.meta || "暂无"}
-            </p>
+            <p>估值日：{formatTime(price.benchmarkTradeDate || price.valuationDate)}</p>
           </div>
-        ))}
+        </div>
+        <div className="p-5">
+          {scenarios.length ? (
+            <>
+              <div className="relative mb-5 h-5" aria-hidden="true">
+                <div className="absolute inset-x-0 top-2 h-1 rounded-full bg-[var(--pf-panel-subtle)]" />
+                {price.latestClose !== null ? (
+                  <div
+                    className="absolute top-0 -translate-x-1/2"
+                    style={{ left: position(price.latestClose) }}
+                  >
+                    <div className="mx-auto h-5 w-0.5 bg-[var(--pf-ink)]" />
+                  </div>
+                ) : null}
+                {scenarios.map((scenario) => (
+                  <div
+                    className={cn(
+                      "absolute top-1 size-3 -translate-x-1/2 rounded-full border-2 border-[var(--pf-panel-raised)]",
+                      scenario.key === "upside" && "bg-emerald-500",
+                      scenario.key === "downside" && "bg-red-500",
+                      scenario.key === "base" && "bg-[var(--pf-accent)]",
+                      scenario.key === "scenario" && "bg-amber-500",
+                    )}
+                    key={`${scenario.scenario}-${scenario.value}`}
+                    style={{ left: position(scenario.value) }}
+                  />
+                ))}
+              </div>
+              <div className="divide-y divide-[var(--pf-line)]">
+                {scenarios.map((scenario) => (
+                  <article
+                    className="grid grid-cols-[70px_minmax(0,1fr)_76px] items-center gap-3 py-3 first:pt-0 last:pb-0"
+                    key={`${scenario.label}-${scenario.value}`}
+                  >
+                    <span
+                      className={cn(
+                        "text-xs font-semibold",
+                        scenario.key === "upside" && "text-emerald-700 dark:text-emerald-300",
+                        scenario.key === "downside" && "text-red-700 dark:text-red-300",
+                        scenario.key === "base" && "text-[var(--pf-accent)]",
+                      )}
+                    >
+                      {scenario.label}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-mono text-base font-semibold tabular-nums text-[var(--pf-ink)]">
+                        {formatPrice(scenario.value, price.currency)}
+                      </p>
+                      <p
+                        className="truncate text-[9px] text-[var(--pf-ink-muted)]"
+                        title={scenarioBasis(scenario)}
+                      >
+                        {scenarioBasis(scenario)}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p
+                        className={cn(
+                          "font-mono text-sm font-semibold tabular-nums",
+                          scenario.latestUpside !== null && scenario.latestUpside >= 0
+                            ? "text-emerald-700 dark:text-emerald-300"
+                            : "text-red-700 dark:text-red-300",
+                        )}
+                      >
+                        {formatUpside(scenario.latestUpside)}
+                      </p>
+                      <p className="mt-0.5 text-[8px] text-[var(--pf-ink-muted)]">P/BV Implied</p>
+                      <p className="font-mono text-[10px] font-semibold tabular-nums text-[var(--pf-ink)]">
+                        {scenario.pbvImplied === null ? "—" : `${scenario.pbvImplied.toFixed(2)}x`}
+                      </p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="py-8 text-center text-xs text-[var(--pf-ink-muted)]">
+              模型尚未提取到可核验的目标价情景。
+            </div>
+          )}
+          <p className="mt-5 border-t border-[var(--pf-line)] pt-3 text-[9px] leading-4 text-[var(--pf-ink-muted)]">
+            P/BV Implied 按“情景目标价 ÷ BVPS”计算；涨跌幅按“目标价 ÷ 最新收盘价 −
+            1”计算；幅度比不代表情景发生概率。
+          </p>
+        </div>
       </div>
       {price.errorMessage ? (
         <p className="border-t border-[var(--pf-line)] px-4 py-2 text-[9px] text-amber-700 dark:text-amber-300">
@@ -1471,6 +1718,10 @@ export function PrivateFundValuationTrackingPanel({ datasetId }: { datasetId: st
             ))}
           </div>
         </details>
+      ) : null}
+
+      {metricAnalysis?.priceComparison ? (
+        <PriceComparisonCard price={metricAnalysis.priceComparison} />
       ) : null}
 
       {metricTimeline?.periods.length ? (

@@ -43,6 +43,8 @@ from pydantic import BaseModel, Field
 
 from omnigent.runtime.policies.builder import load_session_usage
 from omnigent.server import (
+    private_fund_investment_agent,
+    private_fund_investment_tracking,
     private_fund_source_folders,
     private_fund_tracking,
     private_fund_valuation_agent,
@@ -572,9 +574,7 @@ def _global_upload_identity(classification: Any, filename: str) -> _GlobalUpload
     filename_identity = _filename_global_upload_identity(filename)
     classified_name = str(getattr(classification, "company_name", "") or "").strip()
     classified_ticker = str(getattr(classification, "company_ticker", "") or "").strip()
-    classified_confidence = float(
-        getattr(classification, "company_confidence", 0) or 0
-    )
+    classified_confidence = float(getattr(classification, "company_confidence", 0) or 0)
     filename_and_document_agree = bool(
         filename_identity.company_name
         and classified_name
@@ -582,9 +582,7 @@ def _global_upload_identity(classification: Any, filename: str) -> _GlobalUpload
     )
     if filename_and_document_agree:
         company_name = classified_name
-        company_confidence = max(
-            filename_identity.company_confidence, classified_confidence
-        )
+        company_confidence = max(filename_identity.company_confidence, classified_confidence)
     else:
         company_name = filename_identity.company_name or classified_name
         company_confidence = (
@@ -596,7 +594,9 @@ def _global_upload_identity(classification: Any, filename: str) -> _GlobalUpload
     ticker_confidence = (
         filename_identity.ticker_confidence
         if filename_identity.company_ticker
-        else classified_confidence if classified_ticker else 0.0
+        else classified_confidence
+        if classified_ticker
+        else 0.0
     )
     methods = [
         value
@@ -780,8 +780,7 @@ def _auto_project_dataset_id(identity: _GlobalUploadIdentity) -> str:
     base = _safe_dataset_id(seed, fallback=f"company-{secrets.token_hex(4)}")
     with _connect_global_registry() as conn:
         existing_ids = {
-            str(row[0])
-            for row in conn.execute("SELECT dataset_id FROM datasets").fetchall()
+            str(row[0]) for row in conn.execute("SELECT dataset_id FROM datasets").fetchall()
         }
     candidate = base
     suffix = 2
@@ -849,9 +848,7 @@ def _match_global_upload_projects(
     project_rows: list[sqlite3.Row],
 ) -> list[dict[str, Any]]:
     detected_company = str(getattr(classification, "company_name", "") or "")
-    detected_ticker = _normalized_ticker(
-        str(getattr(classification, "company_ticker", "") or "")
-    )
+    detected_ticker = _normalized_ticker(str(getattr(classification, "company_ticker", "") or ""))
     company_confidence = float(getattr(classification, "company_confidence", 0) or 0)
     filename_key = _normalized_identity(filename)
     generic_names = {
@@ -873,9 +870,7 @@ def _match_global_upload_projects(
         if detected_ticker and project_ticker and detected_ticker == project_ticker:
             score = 0.99
             methods.append("ticker_exact")
-        elif project_ticker and project_ticker in re.sub(
-            r"[^A-Za-z0-9]+", "", filename
-        ).upper():
+        elif project_ticker and project_ticker in re.sub(r"[^A-Za-z0-9]+", "", filename).upper():
             score = max(score, 0.97)
             methods.append("filename_ticker")
 
@@ -1235,9 +1230,19 @@ def _finalize_global_upload_batch(batch_id: str) -> None:
     if payload is None:
         return
     statuses = {str(item["status"]) for item in payload["items"]}
-    if statuses & {"uploaded", "identifying", "routing", "routed", "index_queued", "indexing"}:
+    if statuses & {
+        "uploaded",
+        "identifying",
+        "routing",
+        "routed",
+        "index_queued",
+        "indexing",
+        "extracting",
+    }:
         status = (
-            "indexing"
+            "extracting"
+            if "extracting" in statuses
+            else "indexing"
             if statuses & {"routing", "routed", "index_queued", "indexing"}
             else "identifying"
         )
@@ -1258,6 +1263,14 @@ def _finalize_global_upload_batch(batch_id: str) -> None:
             finished=True,
         )
         return
+    if "completed_with_warnings" in statuses:
+        _set_global_upload_batch_status(
+            batch_id,
+            "completed_with_warnings",
+            message="Files finished indexing, but some sources need attention.",
+            finished=True,
+        )
+        return
     _set_global_upload_batch_status(
         batch_id,
         "completed",
@@ -1266,15 +1279,11 @@ def _finalize_global_upload_batch(batch_id: str) -> None:
     )
 
 
-def _run_global_upload_pipeline(
-    batch_id: str, dataset_id: str, item_ids: list[str]
-) -> None:
+def _run_global_upload_pipeline(batch_id: str, dataset_id: str, item_ids: list[str]) -> None:
     row = _require_project_row(dataset_id)
     uploads_dir = _seed_uploads_from_raw(dataset_id)
     item_rows = [
-        item
-        for item_id in item_ids
-        if (item := _global_upload_item_row(item_id)) is not None
+        item for item_id in item_ids if (item := _global_upload_item_row(item_id)) is not None
     ]
     detected_project_company = next(
         (
@@ -1291,9 +1300,7 @@ def _run_global_upload_pipeline(
     )
     expected_company = str(row["company_name"] or detected_project_company or row["name"] or "")
     expected_ticker = str(row["company_ticker"] or detected_project_ticker or "")
-    job_id = hashlib.sha256(f"global-upload\0{dataset_id}\0{_now_iso()}".encode()).hexdigest()[
-        :16
-    ]
+    job_id = hashlib.sha256(f"global-upload\0{dataset_id}\0{_now_iso()}".encode()).hexdigest()[:16]
     payload = {
         "dataset_id": dataset_id,
         "dataset_name": row["name"],
@@ -1303,6 +1310,8 @@ def _run_global_upload_pipeline(
         "workspace_root": str(_dataset_workspace_root()),
         "recursive": True,
         "reset": False,
+        "_global_upload_batch_id": batch_id,
+        "_global_upload_item_ids": list(item_ids),
         "_tenant": tenant_job_payload(),
     }
     with _PRIVATE_FUND_PIPELINE_JOBS_LOCK:
@@ -1352,8 +1361,7 @@ def _run_global_upload_pipeline(
                 ),
             )
         elif (
-            job_status in {"completed", "completed_with_warnings"}
-            and document_status != "failed"
+            job_status in {"completed", "completed_with_warnings"} and document_status != "failed"
         ):
             _update_global_upload_item(item_id, status="completed", error_message=None)
         else:
@@ -1418,9 +1426,7 @@ def _process_global_upload_batch_in_scope(batch_id: str) -> None:
                 expected_ticker="",
                 llm_client=classification_llm,
             )
-            identity = _global_upload_identity(
-                classification, str(item["original_filename"])
-            )
+            identity = _global_upload_identity(classification, str(item["original_filename"]))
             identified.append((item, identity))
             _update_global_upload_item(
                 item_id,
@@ -1731,7 +1737,6 @@ def _project_memo_stats(dataset_id: str) -> dict[str, Any]:
     }
 
 
-
 def _asset_display_fields(asset_type: str, source_kind: str = "") -> dict[str, Any]:
     """User-facing group/label for contextable catalog items."""
     kind = str(source_kind or "")
@@ -1929,9 +1934,7 @@ def _project_assets_payload(
             }
         )
 
-    artifact_dirs = (
-        (_project_dataset_root(dataset_id) / "reports", "report", "equity_report"),
-    )
+    artifact_dirs = ((_project_dataset_root(dataset_id) / "reports", "report", "equity_report"),)
     for memos_dir, asset_type, source_kind in artifact_dirs:
         if not memos_dir.is_dir():
             continue
@@ -2242,18 +2245,12 @@ def _project_files_payload(dataset_id: str) -> list[dict[str, Any]]:
                 "stored_path": row["stored_path"] if row else None,
                 "doc_type": indexed_value(row, "doc_type", "unknown"),
                 "doc_subtype": indexed_value(row, "doc_subtype", ""),
-                "doc_type_confidence": float(
-                    indexed_value(row, "doc_type_confidence", 0) or 0
-                ),
-                "classification_status": indexed_value(
-                    row, "classification_status", "pending"
-                ),
+                "doc_type_confidence": float(indexed_value(row, "doc_type_confidence", 0) or 0),
+                "classification_status": indexed_value(row, "classification_status", "pending"),
                 "classification_method": indexed_value(row, "classification_method", ""),
                 "company_name": indexed_value(row, "company_name", ""),
                 "company_ticker": indexed_value(row, "company_ticker", ""),
-                "company_confidence": float(
-                    indexed_value(row, "company_confidence", 0) or 0
-                ),
+                "company_confidence": float(indexed_value(row, "company_confidence", 0) or 0),
             }
         )
     if not uploads_initialized:
@@ -2283,9 +2280,7 @@ def _project_files_payload(dataset_id: str) -> list[dict[str, Any]]:
                     "classification_method": indexed_value(row, "classification_method", ""),
                     "company_name": indexed_value(row, "company_name", ""),
                     "company_ticker": indexed_value(row, "company_ticker", ""),
-                    "company_confidence": float(
-                        indexed_value(row, "company_confidence", 0) or 0
-                    ),
+                    "company_confidence": float(indexed_value(row, "company_confidence", 0) or 0),
                 }
             )
     return files
@@ -2545,9 +2540,7 @@ def _delete_project_files(dataset_id: str, file_names: list[str]) -> dict[str, A
                 if name in project_files
             ],
         )
-        private_fund_source_folders.cleanup_file_assignments(
-            collection_db, dataset_id, safe_names
-        )
+        private_fund_source_folders.cleanup_file_assignments(collection_db, dataset_id, safe_names)
     count = len(_supported_files_in(uploads_dir))
     with _connect_global_registry() as conn:
         conn.execute(
@@ -2572,7 +2565,8 @@ def _delete_project(dataset_id: str) -> dict[str, Any]:
     latest_job = _latest_project_job(dataset_id)
     with _PRIVATE_FUND_PIPELINE_JOBS_LOCK:
         running = any(
-            job.get("dataset_id") == dataset_id and job.get("status") in {"queued", "running"}
+            job.get("dataset_id") == dataset_id
+            and job.get("status") in {"queued", "running"}
             and str(job.get("workspace_root") or "") == str(_dataset_workspace_root())
             for job in _PRIVATE_FUND_PIPELINE_JOBS.values()
         )
@@ -2619,6 +2613,152 @@ def _project_pipeline_worker(job_id: str, payload: dict[str, Any]) -> None:
         _project_pipeline_worker_in_scope(job_id, payload)
 
 
+def _pipeline_security_identity(
+    collection_db: Path,
+    dataset_id: str,
+    payload: dict[str, Any],
+) -> tuple[str, str]:
+    row = _project_row(dataset_id)
+    company_name = str((row["company_name"] if row is not None else "") or "").strip()
+    company_ticker = str((row["company_ticker"] if row is not None else "") or "").strip()
+    company_name = company_name or str(payload.get("company_name") or "").strip()
+    company_ticker = company_ticker or str(payload.get("company_ticker") or "").strip()
+    if collection_db.is_file() and (not company_name or not company_ticker):
+        with sqlite3.connect(str(collection_db), timeout=5) as conn:
+            conn.row_factory = sqlite3.Row
+            document = conn.execute(
+                """
+                SELECT company_name, company_ticker
+                FROM documents
+                WHERE dataset_id=? AND deleted_at IS NULL
+                  AND is_current=1 AND lifecycle_state='active'
+                ORDER BY CASE WHEN COALESCE(company_ticker, '')<>'' THEN 0 ELSE 1 END,
+                         created_at DESC
+                LIMIT 1
+                """,
+                (dataset_id,),
+            ).fetchone()
+        if document is not None:
+            company_name = company_name or str(document["company_name"] or "").strip()
+            company_ticker = company_ticker or str(document["company_ticker"] or "").strip()
+    return company_name, company_ticker
+
+
+def _ensure_pipeline_investment_target(
+    collection_db: Path,
+    dataset_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    target = private_fund_investment_tracking.get_target(collection_db, dataset_id)
+    if target is not None:
+        return target
+    company_name, company_ticker = _pipeline_security_identity(
+        collection_db,
+        dataset_id,
+        payload,
+    )
+    if not company_name or not company_ticker:
+        return None
+    normalized_ticker = company_ticker.upper()
+    if re.fullmatch(r"\d{6}\.SS", normalized_ticker):
+        normalized_ticker = f"{normalized_ticker[:6]}.SH"
+    numeric_ticker = re.sub(r"\D", "", normalized_ticker)
+    canonical_ticker = normalized_ticker
+    exchange = ""
+    market = ""
+    a_share_ticker = re.fullmatch(r"(\d{6})(?:\.(SZ|SH|BJ))?", normalized_ticker)
+    if a_share_ticker:
+        numeric_ticker, ticker_exchange = a_share_ticker.groups()
+        market = "A股"
+        canonical_exchange = ticker_exchange or (
+            "BJ"
+            if numeric_ticker.startswith(("4", "8"))
+            else "SH"
+            if numeric_ticker.startswith(("5", "6", "9"))
+            else "SZ"
+        )
+        exchange = {"SH": "SSE", "SZ": "SZSE", "BJ": "BSE"}[canonical_exchange]
+        canonical_ticker = f"{numeric_ticker}.{canonical_exchange}"
+    return private_fund_investment_tracking.put_target(
+        collection_db,
+        dataset_id,
+        {
+            "company_name": company_name,
+            "company_ticker": canonical_ticker,
+            "market": market,
+            "exchange": exchange,
+            "currency": "CNY",
+            "tracking_status": "active",
+            "metadata": {
+                "identity_auto_created": True,
+                "identity_source": "completed_ingest_pipeline",
+            },
+        },
+    )
+
+
+def _set_pipeline_extraction_progress(job_id: str, payload: dict[str, Any]) -> None:
+    message = "Indexing is complete. The pre-investment Agent is extracting fields."
+    with _PRIVATE_FUND_PIPELINE_JOBS_LOCK:
+        _PRIVATE_FUND_PIPELINE_JOBS[job_id] = {
+            **_PRIVATE_FUND_PIPELINE_JOBS.get(job_id, {}),
+            "status": "extracting",
+            "message": message,
+        }
+    batch_id = str(payload.get("_global_upload_batch_id") or "")
+    item_ids = [str(item) for item in payload.get("_global_upload_item_ids") or [] if str(item)]
+    if batch_id:
+        _set_global_upload_batch_status(batch_id, "extracting", message=message)
+    for item_id in item_ids:
+        _update_global_upload_item(item_id, status="extracting", error_message=None)
+
+
+def _run_pipeline_preinvestment_extraction(
+    job_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    dataset_id = str(payload["dataset_id"])
+    collection_db = _collection_db_path(dataset_id)
+    _set_pipeline_extraction_progress(job_id, payload)
+    target = _ensure_pipeline_investment_target(collection_db, dataset_id, payload)
+    if target is None:
+        return {
+            "status": "deferred",
+            "message": (
+                "Indexing completed, but the security name and ticker are incomplete; "
+                "pre-investment extraction was deferred."
+            ),
+            "required_category_count": 5,
+            "recognized_category_count": 0,
+            "recognized_categories": [],
+            "missing_categories": sorted(
+                private_fund_investment_tracking.DECISION_CANDIDATE_CATEGORIES
+            ),
+            "candidate_count": 0,
+            "raw_candidate_count": 0,
+        }
+    tenant = current_tenant()
+    llm_client = private_fund_investment_agent.load_user_scoped_llm_client(
+        tenant.user_id if tenant is not None else "",
+        dataset_id,
+    )
+    from omnigent.server.private_fund_investment_extraction import (
+        extract_and_persist_investment_candidates,
+    )
+
+    extraction = extract_and_persist_investment_candidates(
+        collection_db,
+        dataset_id,
+        llm_client=llm_client,
+        actor=tenant.user_id if tenant is not None else "pipeline",
+        replace_unreviewed=True,
+    )
+    summary = extraction.get("summary") or {}
+    if not isinstance(summary, dict):
+        raise ValueError("pre-investment extraction returned an invalid summary")
+    return summary
+
+
 def _project_pipeline_worker_in_scope(job_id: str, payload: dict[str, Any]) -> None:
     dataset_id = payload["dataset_id"]
     with _PRIVATE_FUND_PIPELINE_JOBS_LOCK:
@@ -2628,7 +2768,7 @@ def _project_pipeline_worker_in_scope(job_id: str, payload: dict[str, Any]) -> N
             "dataset_id": dataset_id,
             "status": "running",
             "started_at": _now_iso(),
-    }
+        }
     _sync_derived_resource_import(
         dataset_id,
         job_id,
@@ -2665,6 +2805,8 @@ def _project_pipeline_worker_in_scope(job_id: str, payload: dict[str, Any]) -> N
         tracking_enqueue_error = ""
         valuation_tracking_jobs: list[dict[str, Any]] = []
         valuation_tracking_enqueue_error = ""
+        preinvestment_extraction: dict[str, Any] = {}
+        preinvestment_extraction_error = ""
         if result.status in {"completed", "completed_with_warnings"}:
             try:
                 tracking_jobs = private_fund_tracking.enqueue_current_documents(
@@ -2680,12 +2822,10 @@ def _project_pipeline_worker_in_scope(job_id: str, payload: dict[str, Any]) -> N
                     dataset_id,
                 )
             try:
-                valuation_tracking_jobs = (
-                    private_fund_valuation_tracking.enqueue_model_documents(
-                        _collection_db_path(dataset_id),
-                        dataset_id,
-                        include_history=False,
-                    )
+                valuation_tracking_jobs = private_fund_valuation_tracking.enqueue_model_documents(
+                    _collection_db_path(dataset_id),
+                    dataset_id,
+                    include_history=False,
                 )
                 # Model-version jobs enqueue their own version-scoped market and
                 # context work after the model identity is known.
@@ -2697,24 +2837,48 @@ def _project_pipeline_worker_in_scope(job_id: str, payload: dict[str, Any]) -> N
                     job_id,
                     dataset_id,
                 )
+            try:
+                preinvestment_extraction = _run_pipeline_preinvestment_extraction(
+                    job_id,
+                    payload,
+                )
+            except Exception as exc:  # indexing remains usable for retry
+                preinvestment_extraction_error = str(exc)
+                preinvestment_extraction = {
+                    "status": "failed",
+                    "message": (
+                        "Indexing completed, but automatic pre-investment extraction failed."
+                    ),
+                    "required_category_count": 5,
+                    "recognized_category_count": 0,
+                }
+                _logger.exception(
+                    "pre-investment extraction failed after ingest: job_id=%s dataset_id=%s",
+                    job_id,
+                    dataset_id,
+                )
         result_payload = ingest.result_to_dict(result)
         result_payload["tracking_jobs"] = tracking_jobs
         result_payload["valuation_tracking_jobs"] = valuation_tracking_jobs
+        result_payload["preinvestment_extraction"] = preinvestment_extraction
         if tracking_enqueue_error:
             result_payload["tracking_enqueue_error"] = tracking_enqueue_error
         if valuation_tracking_enqueue_error:
-            result_payload["valuation_tracking_enqueue_error"] = (
-                valuation_tracking_enqueue_error
-            )
+            result_payload["valuation_tracking_enqueue_error"] = valuation_tracking_enqueue_error
+        if preinvestment_extraction_error:
+            result_payload["preinvestment_extraction_error"] = preinvestment_extraction_error
         _sync_derived_resource_import(dataset_id, job_id, result.status)
         with _PRIVATE_FUND_PIPELINE_JOBS_LOCK:
             _PRIVATE_FUND_PIPELINE_JOBS[job_id] = {
                 "job_id": job_id,
                 "dataset_id": dataset_id,
                 "workspace_root": payload["workspace_root"],
+                # Indexing is the upload contract. Automatic pre-investment
+                # extraction is follow-up enrichment and must not downgrade a
+                # successfully indexed document to a warning or failure.
                 "status": result.status,
                 "started_at": result.started_at,
-                "finished_at": result.finished_at,
+                "finished_at": _now_iso(),
                 "result": result_payload,
                 "message": result.message,
             }
@@ -4193,7 +4357,9 @@ class _PrivateFundPdfWorkspace:
                 "citation_count": len(self.demo.store.citations),
                 "memo_pdf_count": len(self.memo_pdfs),
                 "llm": self._llm_summary,
-                "default_pdf_path": None if current_tenant() is not None else str(DEFAULT_PDF_PATH),
+                "default_pdf_path": None
+                if current_tenant() is not None
+                else str(DEFAULT_PDF_PATH),
             }
 
     def register_pdf(self, request: RegisterPdfRequest) -> dict[str, Any]:
@@ -4480,9 +4646,8 @@ def create_private_fund_pdf_router(
     def update_project(dataset_id: str, request: UpdateProjectRequest) -> dict[str, Any]:
         payload = _update_project(dataset_id, request)
         project = payload["project"]
-        ticker_changed = (
-            str(payload.get("previous_company_ticker") or "")
-            != str(project.get("company_ticker") or "")
+        ticker_changed = str(payload.get("previous_company_ticker") or "") != str(
+            project.get("company_ticker") or ""
         )
         if ticker_changed and project.get("company_ticker"):
             payload["valuation_refresh_job"] = (
@@ -4589,11 +4754,7 @@ def create_private_fund_pdf_router(
                 _collection_db_path(dataset_id), dataset_id, files
             )
             folder = next(
-                (
-                    item
-                    for item in tree["folders"]
-                    if str(item.get("folder_id")) == folder_id
-                ),
+                (item for item in tree["folders"] if str(item.get("folder_id")) == folder_id),
                 None,
             )
             if folder is None:
@@ -4628,7 +4789,9 @@ def create_private_fund_pdf_router(
                 files,
             )
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Source file or folder not found.") from exc
+            raise HTTPException(
+                status_code=404, detail="Source file or folder not found."
+            ) from exc
 
     @router.post("/private-fund/projects/{dataset_id}/pipeline")
     def run_project_pipeline(
@@ -4723,7 +4886,9 @@ def create_private_fund_pdf_router(
                 continue
             metadata = asset.get("metadata") if isinstance(asset.get("metadata"), dict) else {}
             artifact_paths = metadata.get("artifact_paths") if isinstance(metadata, dict) else None
-            raw_paths = artifact_paths if isinstance(artifact_paths, list) else [asset.get("stored_path")]
+            raw_paths = (
+                artifact_paths if isinstance(artifact_paths, list) else [asset.get("stored_path")]
+            )
             for raw_path in raw_paths:
                 if not raw_path:
                     continue
@@ -4755,9 +4920,7 @@ def create_private_fund_pdf_router(
             dataset_id,
             _project_dataset_root(dataset_id) / "memos",
         )
-        return private_fund_tracking.tracking_overview(
-            _collection_db_path(dataset_id), dataset_id
-        )
+        return private_fund_tracking.tracking_overview(_collection_db_path(dataset_id), dataset_id)
 
     @router.get("/private-fund/projects/{dataset_id}/valuation-tracking")
     def get_project_valuation_tracking_overview(dataset_id: str) -> dict[str, Any]:
@@ -4785,7 +4948,9 @@ def create_private_fund_pdf_router(
                 collection_db, dataset_id, model_version_id
             )
             if str(version.get("series_id") or "") != series_id:
-                raise HTTPException(status_code=400, detail="model version does not belong to series")
+                raise HTTPException(
+                    status_code=400, detail="model version does not belong to series"
+                )
             jobs.append(
                 private_fund_valuation_tracking.enqueue_model_metric_refresh(
                     collection_db,
@@ -4831,7 +4996,6 @@ def create_private_fund_pdf_router(
             )
         return {"jobs": jobs}
 
-
     @router.get("/private-fund/projects/{dataset_id}/valuation-securities")
     def search_project_valuation_securities(
         dataset_id: str,
@@ -4871,6 +5035,7 @@ def create_private_fund_pdf_router(
             ) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @router.get("/private-fund/projects/{dataset_id}/valuation-models/{series_id}/compare")
     def compare_project_valuation_model_versions(
         dataset_id: str,
@@ -4939,9 +5104,7 @@ def create_private_fund_pdf_router(
             ) from exc
 
     @router.get("/private-fund/projects/{dataset_id}/valuation-agent-analyses/{analysis_id}")
-    def get_project_valuation_agent_analysis(
-        dataset_id: str, analysis_id: str
-    ) -> dict[str, Any]:
+    def get_project_valuation_agent_analysis(dataset_id: str, analysis_id: str) -> dict[str, Any]:
         _require_project_row(dataset_id)
         try:
             return {
@@ -4950,15 +5113,15 @@ def create_private_fund_pdf_router(
                 )
             }
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Valuation Agent analysis not found.") from exc
+            raise HTTPException(
+                status_code=404, detail="Valuation Agent analysis not found."
+            ) from exc
 
     @router.post(
         "/private-fund/projects/{dataset_id}/valuation-agent-analyses/{analysis_id}/derive-model",
         status_code=201,
     )
-    def derive_project_valuation_model(
-        dataset_id: str, analysis_id: str
-    ) -> dict[str, Any]:
+    def derive_project_valuation_model(dataset_id: str, analysis_id: str) -> dict[str, Any]:
         _require_project_row(dataset_id)
         try:
             return {
@@ -4970,7 +5133,9 @@ def create_private_fund_pdf_router(
                 )
             }
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Valuation Agent analysis not found.") from exc
+            raise HTTPException(
+                status_code=404, detail="Valuation Agent analysis not found."
+            ) from exc
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -4986,7 +5151,9 @@ def create_private_fund_pdf_router(
                 _collection_db_path(dataset_id), dataset_id, derived_model_id
             )
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Derived valuation model not found.") from exc
+            raise HTTPException(
+                status_code=404, detail="Derived valuation model not found."
+            ) from exc
         path = Path(str(derived["output_path"] or "")).expanduser().resolve()
         allowed_root = (_project_dataset_root(dataset_id) / "derived_models").resolve()
         if not path.is_relative_to(allowed_root) or not path.is_file():
@@ -5115,9 +5282,7 @@ def create_private_fund_pdf_router(
             },
         }
 
-    @router.patch(
-        "/private-fund/projects/{dataset_id}/valuation-watch-rules/{rule_id}"
-    )
+    @router.patch("/private-fund/projects/{dataset_id}/valuation-watch-rules/{rule_id}")
     def update_project_valuation_watch_rule(
         dataset_id: str,
         rule_id: str,
@@ -5265,9 +5430,7 @@ def create_private_fund_pdf_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.get("/private-fund/projects/{dataset_id}/research-items/{item_id}/timeline")
-    def get_project_research_item_timeline(
-        dataset_id: str, item_id: str
-    ) -> dict[str, Any]:
+    def get_project_research_item_timeline(dataset_id: str, item_id: str) -> dict[str, Any]:
         _require_project_row(dataset_id)
         try:
             return private_fund_tracking.get_item_timeline(
@@ -5388,7 +5551,9 @@ def create_private_fund_pdf_router(
                         if request.frequency is not None
                         else current["frequency"]
                     ),
-                    active=request.active if request.active is not None else bool(current["active"]),
+                    active=request.active
+                    if request.active is not None
+                    else bool(current["active"]),
                 )
             }
         except ValueError as exc:

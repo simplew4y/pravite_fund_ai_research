@@ -60,6 +60,11 @@ function numericSummaryValue(
   return undefined;
 }
 
+function stringSummaryValue(value: Record<string, unknown> | string | null, key: string): string {
+  if (!value || typeof value === "string") return "";
+  return typeof value[key] === "string" ? value[key] : "";
+}
+
 function revisionErrorKind(error: unknown): "conflict" | "no_changes" | "other" {
   if (!error) return "other";
   const message = error instanceof Error ? error.message : "";
@@ -192,14 +197,25 @@ export function PrivateFundPrePostWorkbench({ datasetId }: { datasetId: string }
   const resultCandidateCount =
     numericSummaryValue(extractionDataSummary, ["candidate_count", "candidateCount"]) ??
     extractionMutation.data?.candidates.length;
+  const extractionStatus = stringSummaryValue(extractionDataSummary, "status");
+  const extractedCategoryCount = numericSummaryValue(extractionDataSummary, [
+    "recognized_category_count",
+    "recognizedCategoryCount",
+  ]);
+  const extractionIncomplete = ["partial", "no_candidates"].includes(extractionStatus);
   const summary = extractionMutation.data
-    ? rawCandidateCount !== undefined
-      ? t("prePost.extract.decisionComplete", {
-          rawCount: rawCandidateCount,
-          count: resultCandidateCount ?? 0,
+    ? extractionIncomplete
+      ? t("prePost.extract.partial", {
+          count: extractedCategoryCount ?? resultCandidateCount ?? 0,
+          total: 5,
         })
-      : extractionSummary(extractionDataSummary) ||
-        t("prePost.extract.complete", { count: resultCandidateCount ?? 0 })
+      : rawCandidateCount !== undefined
+        ? t("prePost.extract.decisionComplete", {
+            rawCount: rawCandidateCount,
+            count: resultCandidateCount ?? 0,
+          })
+        : extractionSummary(extractionDataSummary) ||
+          t("prePost.extract.complete", { count: resultCandidateCount ?? 0 })
     : "";
   const extractionDisabled = extractionMutation.isPending || !targetQuery.data;
 
@@ -340,7 +356,14 @@ export function PrivateFundPrePostWorkbench({ datasetId }: { datasetId: string }
                 {errorText(extractionMutation.error) || t("prePost.extract.failed")}
               </div>
             ) : summary ? (
-              <div className="rounded-lg bg-[var(--pf-success-soft)] px-3 py-2 text-xs text-[var(--pf-success-ink)]">
+              <div
+                className={cn(
+                  "rounded-lg px-3 py-2 text-xs",
+                  extractionIncomplete
+                    ? "bg-[var(--pf-warning-soft)] text-[var(--pf-warning-ink)]"
+                    : "bg-[var(--pf-success-soft)] text-[var(--pf-success-ink)]",
+                )}
+              >
                 {summary}
               </div>
             ) : null}

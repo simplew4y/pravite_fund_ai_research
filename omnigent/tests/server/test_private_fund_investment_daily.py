@@ -99,6 +99,25 @@ def _bars() -> list[dict[str, Any]]:
     ]
 
 
+def test_target_normalizes_yahoo_shanghai_suffix(tmp_path: Path) -> None:
+    database = tmp_path / "collection.sqlite3"
+
+    target = tracking.put_target(
+        database,
+        "cambricon",
+        {
+            "company_name": "寒武纪",
+            "company_ticker": "688256.SS",
+            "market": "A股",
+            "exchange": "SH",
+            "currency": "CNY",
+            "tracking_status": "active",
+        },
+    )
+
+    assert target["company_ticker"] == "688256.SH"
+
+
 def test_daily_settings_updates_preserve_history_and_apply_to_new_snapshots(
     tmp_path: Path,
 ) -> None:
@@ -331,6 +350,10 @@ def test_daily_sync_persists_backfill_before_delayed_target_and_provider_error_i
     assert no_bars["snapshot"] is None
     assert no_bars["summary"]["status"] == "no_data"
     assert tracking.list_daily_snapshots(empty_database, "demo") == []
+    recorded = tracking.get_daily_settings(empty_database, "demo")
+    assert recorded["enabled"] is False
+    assert recorded["last_sync_status"] == "no_data"
+    assert recorded["last_sync_attempt_at"] is not None
 
 
 def test_daily_tracking_rejects_ticker_changes_and_detects_fetch_race(

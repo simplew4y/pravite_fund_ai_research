@@ -614,10 +614,12 @@ def _security_identity(ticker: str) -> SecurityIdentity:
             market="hk",
         )
 
-    a_match = re.fullmatch(r"(\d{6})(?:\.(SZ|SH|BJ))?", normalized)
+    a_match = re.fullmatch(r"(\d{6})(?:\.(SZ|SH|SS|BJ))?", normalized)
     if a_match:
         digits, explicit_exchange = a_match.groups()
-        exchange = explicit_exchange
+        # Yahoo-style Shanghai tickers use ``.SS`` while the rest of the
+        # application and licensed providers use ``.SH``.
+        exchange = "SH" if explicit_exchange == "SS" else explicit_exchange
         if not exchange:
             if digits.startswith(("4", "8")):
                 exchange = "BJ"
@@ -757,17 +759,11 @@ def _ifind_records_from_columns(
     return records
 
 
-def _ifind_records_from_matrix(
-    *, data: Any, times: Any, indicators: Any
-) -> list[dict[str, Any]]:
+def _ifind_records_from_matrix(*, data: Any, times: Any, indicators: Any) -> list[dict[str, Any]]:
     if isinstance(times, str):
         times = [times]
     if isinstance(indicators, str):
-        indicators = [
-            value.strip()
-            for value in re.split(r"[,;]", indicators)
-            if value.strip()
-        ]
+        indicators = [value.strip() for value in re.split(r"[,;]", indicators) if value.strip()]
     if not isinstance(times, (list, tuple)) or not isinstance(indicators, (list, tuple)):
         return []
     names = [str(value) for value in indicators]
@@ -831,11 +827,7 @@ def _ifind_records_from_container(container: Any) -> list[dict[str, Any]]:
         if records:
             return records
 
-    direct_columns = {
-        key: value
-        for key, value in container.items()
-        if _ifind_field_name(key)
-    }
+    direct_columns = {key: value for key, value in container.items() if _ifind_field_name(key)}
     if direct_columns and times not in (None, ""):
         return _ifind_records_from_columns(direct_columns, inherited_times=times)
     if data is not None and data is not container:
@@ -983,9 +975,7 @@ class IFindMarketDataProvider:
         if code is None:
             raise RuntimeError("iFind history quotation omitted errorcode.")
         if code != 0:
-            raw_message = payload.get(
-                "errmsg", payload.get("message", "request was rejected")
-            )
+            raw_message = payload.get("errmsg", payload.get("message", "request was rejected"))
             message = self._safe_message(raw_message)
             if self._is_auth_error(code=code, message=str(raw_message or "")):
                 raise _IFindAuthenticationError("iFind access token is invalid or expired.")
@@ -1016,9 +1006,7 @@ class IFindMarketDataProvider:
                 f"iFind token refresh failed (errorcode {code}): {message or 'unknown error'}"
             )
         data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-        new_access_token = str(
-            data.get("access_token", payload.get("access_token", ""))
-        ).strip()
+        new_access_token = str(data.get("access_token", payload.get("access_token", ""))).strip()
         if not new_access_token:
             raise RuntimeError("iFind token refresh returned no access token.")
         self._access_token = new_access_token
@@ -1095,9 +1083,7 @@ class IFindMarketDataProvider:
             start_date=end - timedelta(days=70),
             end_date=end,
         )
-        selected = [
-            bar for bar in reversed(prices["bars"]) if bar.get("amount") is not None
-        ][:20]
+        selected = [bar for bar in reversed(prices["bars"]) if bar.get("amount") is not None][:20]
         metrics: dict[str, Any] = {}
         if len(selected) == 20:
             metrics["avg_turnover_amount_20d"] = {
@@ -1185,9 +1171,7 @@ class EastmoneyFinancialMarketDataProvider:
         response.raise_for_status()
         payload = response.json()
         records = (
-            ((payload.get("result") or {}).get("data") or [])
-            if isinstance(payload, dict)
-            else []
+            ((payload.get("result") or {}).get("data") or []) if isinstance(payload, dict) else []
         )
         if not isinstance(records, list):
             raise RuntimeError("Eastmoney financial response did not contain records")
@@ -1280,9 +1264,7 @@ class EastmoneyFinancialMarketDataProvider:
         for row in self._rows(ticker=ticker):
             key = _quarter_from_end_date(
                 str(
-                    self._first_value(
-                        row, "REPORT_DATE", "REPORT_DATE_NAME", "DATE", "END_DATE"
-                    )
+                    self._first_value(row, "REPORT_DATE", "REPORT_DATE_NAME", "DATE", "END_DATE")
                     or ""
                 )
             )
@@ -1587,9 +1569,9 @@ class TencentHkMarketDataProvider:
         symbol_key = f"hk{identity.provider_symbol}"
         limit = min(500, max(30, (end_date - start_date).days * 2))
         payload = self._payload(provider_symbol=identity.provider_symbol, limit=limit)
-        security_data = ((payload.get("data") or {}).get(symbol_key) or {})
+        security_data = (payload.get("data") or {}).get(symbol_key) or {}
         rows = security_data.get("day") or security_data.get("qfqday") or []
-        quote_values = ((security_data.get("qt") or {}).get(symbol_key) or [])
+        quote_values = (security_data.get("qt") or {}).get(symbol_key) or []
         exact_trade_date = ""
         exact_amount = None
         if isinstance(quote_values, list) and len(quote_values) > 37:
@@ -1672,9 +1654,7 @@ class TencentHkMarketDataProvider:
             "ticker": prices["canonical_ticker"],
             "metrics": metrics,
             "error": (
-                ""
-                if metrics
-                else "Tencent HK K-line did not return 20 complete trading sessions."
+                "" if metrics else "Tencent HK K-line did not return 20 complete trading sessions."
             ),
         }
 
@@ -1878,15 +1858,14 @@ class FreeComboMarketDataProvider:
         self.eastmoney_financial_provider = (
             eastmoney_financial_provider or EastmoneyFinancialMarketDataProvider()
         )
-        self.eastmoney_market_provider = (
-            eastmoney_market_provider or EastmoneyMarketDataProvider()
-        )
+        self.eastmoney_market_provider = eastmoney_market_provider or EastmoneyMarketDataProvider()
         self.tencent_hk_provider = tencent_hk_provider or TencentHkMarketDataProvider()
         self.akshare_provider = akshare_provider or AkshareMarketDataProvider()
         self.ifind_provider = ifind_provider
-        if self.ifind_provider is None and os.environ.get(
-            "PRIVATE_FUND_IFIND_ACCESS_TOKEN", ""
-        ).strip():
+        if (
+            self.ifind_provider is None
+            and os.environ.get("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "").strip()
+        ):
             self.ifind_provider = IFindMarketDataProvider()
         self.consensus_provider = consensus_provider
         if self.consensus_provider is None:
@@ -2013,9 +1992,7 @@ class FreeComboMarketDataProvider:
                 continue
             raw_payloads[str(payload.get("provider") or provider_name)] = payload
             source_metrics = (
-                payload.get("metrics")
-                if isinstance(payload.get("metrics"), dict)
-                else {}
+                payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
             )
             for key in METRIC_KEYS:
                 if key not in metrics_payload and isinstance(source_metrics.get(key), dict):
@@ -2060,9 +2037,7 @@ class FreeComboMarketDataProvider:
             else "unavailable"
         )
         errors = [
-            str(item.get("error_message") or "")
-            for item in attempts
-            if item.get("error_message")
+            str(item.get("error_message") or "") for item in attempts if item.get("error_message")
         ]
         if "forward_pe" in missing:
             errors.append(
@@ -2446,9 +2421,7 @@ def _explicit_five_metric_contract(
         value = _safe_float(fact.get("value_numeric"))
         if value is None:
             continue
-        name = _normalize(
-            f"{fact.get('metric_name', '')} {fact.get('metric_alias', '')}"
-        )
+        name = _normalize(f"{fact.get('metric_name', '')} {fact.get('metric_alias', '')}")
         sheet = _normalize(fact.get("sheet_name"))
         for key, candidates in aliases.items():
             if not any(_normalize(candidate) in name for candidate in candidates):
@@ -2960,46 +2933,685 @@ def _valuation_date(version: dict[str, Any]) -> date | None:
         return None
 
 
-def _target_price_value(conn: sqlite3.Connection, model_version_id: str) -> dict[str, Any] | None:
-    tables = {
-        str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+_SCENARIO_ORDER = {"base": 0, "upside": 1, "downside": 2, "scenario": 3}
+_DCF_WACC_SCENARIO_DELTA = 0.015
+
+
+def _scenario_kind(value: Any) -> str:
+    normalized = _normalize(value)
+    if re.search(r"\b(bull|upside|optimistic)\b|乐观|上行", normalized):
+        return "upside"
+    if re.search(r"\b(bear|downside|pessimistic)\b|悲观|下行", normalized):
+        return "downside"
+    if re.search(r"\b(base|central|current)\b|基准|中性|当前", normalized):
+        return "base"
+    return "scenario"
+
+
+def _is_verifiable_target_price(row: sqlite3.Row) -> bool:
+    value = _safe_float(row["value_numeric"])
+    if value is None or value <= 0:
+        return False
+    unit = _normalize(row["unit"])
+    label = _normalize(row["display_name"])
+    period = _normalize(row["period"])
+    scenario = _scenario_kind(row["scenario"])
+    is_per_share_unit = any(marker in unit for marker in ("per share", "share", "每股", "元 股"))
+    if "%" in unit or "percent" in unit or "percentage" in unit:
+        return False
+    if not is_per_share_unit and any(
+        marker in unit for marker in ("cnym", "cny m", "million", "万元", "亿元")
+    ):
+        return False
+    strong_label = bool(
+        re.search(r"target price|price target|share price target|目标价|每股.*价值", label)
+    )
+    if not (is_per_share_unit or strong_label):
+        return False
+    if not is_per_share_unit:
+        supported_period = bool(re.search(r"\b(current|spot|ntm|12m|base)\b|当前|基准", period))
+        if scenario == "scenario" and not supported_period:
+            return False
+        if scenario == "base" and period and not supported_period:
+            return False
+    return True
+
+
+_AGENT_TARGET_PRICE_METHODS = frozenset(
+    {
+        "llm_agent_tool_retrieval",
+        "llm_evidence_whitelist",
     }
-    if not {"valuation_model_nodes", "valuation_model_node_values"}.issubset(tables):
-        return None
-    row = conn.execute(
+)
+
+
+def _agent_target_price_values(
+    conn: sqlite3.Connection, model_version_id: str
+) -> list[dict[str, Any]]:
+    """Read semantic target-price conclusions produced by the extraction Agent.
+
+    The Agent owns the interpretation. This boundary only checks the persisted
+    candidate contract, ties its cited evidence to the active workbook version,
+    and converts it to the valuation-comparison shape.
+    """
+
+    if not _table_exists(conn, "investment_field_candidates") or not _table_exists(
+        conn, "valuation_model_versions"
+    ):
+        return []
+    version = conn.execute(
+        """
+        SELECT dataset_id, doc_id
+        FROM valuation_model_versions
+        WHERE model_version_id=?
+        """,
+        (model_version_id,),
+    ).fetchone()
+    if version is None:
+        return []
+    rows = conn.execute(
+        """
+        SELECT candidate_id, field_name, value_numeric, value_text, unit, currency,
+               report_period, scope, status, confidence, evidence_json, metadata_json,
+               updated_at
+        FROM investment_field_candidates
+        WHERE dataset_id=?
+          AND field_key='valuation_assumption.target_price'
+          AND status<>'rejected'
+          AND value_numeric IS NOT NULL
+        ORDER BY CASE status WHEN 'verified' THEN 0 ELSE 1 END,
+                 confidence DESC, updated_at DESC, candidate_id
+        """,
+        (str(version["dataset_id"]),),
+    ).fetchall()
+    values: list[dict[str, Any]] = []
+    seen: set[tuple[float, str, str]] = set()
+    for row in rows:
+        metadata = _decode(row["metadata_json"], {})
+        if not isinstance(metadata, dict):
+            continue
+        extraction_method = str(metadata.get("extraction_method") or "")
+        if extraction_method not in _AGENT_TARGET_PRICE_METHODS:
+            continue
+        evidence = _decode(row["evidence_json"], [])
+        if not isinstance(evidence, list):
+            continue
+        workbook_evidence = [
+            item
+            for item in evidence
+            if isinstance(item, dict)
+            and str(item.get("document_id") or "") == str(version["doc_id"])
+        ]
+        if not workbook_evidence:
+            continue
+        value = _safe_float(row["value_numeric"])
+        unit = str(row["unit"] or "").strip()
+        if value is None or value <= 0 or not unit:
+            continue
+        scenario = _scenario_kind(row["scope"])
+        if scenario == "scenario":
+            scenario = "base"
+        primary = workbook_evidence[0]
+        source = str(primary.get("source_ref") or "")
+        if not source:
+            sheet_name = str(primary.get("sheet_name") or "")
+            cell_ref = str(primary.get("cell_range") or primary.get("cell_ref") or "")
+            source = f"{sheet_name}!{cell_ref}" if sheet_name and cell_ref else ""
+        evidence_ids = list(
+            dict.fromkeys(
+                str(item.get("evidence_id") or "")
+                for item in workbook_evidence
+                if str(item.get("evidence_id") or "")
+            )
+        )
+        signature = (round(value, 10), scenario, source)
+        if signature in seen:
+            continue
+        seen.add(signature)
+        values.append(
+            {
+                "value": value,
+                "unit": unit,
+                "currency": str(row["currency"] or ""),
+                "source": source,
+                "source_cells": [source] if source else [],
+                "evidence_id": evidence_ids[0] if evidence_ids else "",
+                "evidence_ids": evidence_ids,
+                "quality_status": (
+                    "candidate_complete" if str(row["status"]) == "verified" else "review_required"
+                ),
+                "confidence": _safe_float(row["confidence"]),
+                "period": str(row["report_period"] or ""),
+                "scenario": scenario,
+                "derivation_method": "agent_semantic_extraction",
+                "derivation_label": "Agent语义提取",
+                "candidate_id": str(row["candidate_id"]),
+                "field_name": str(row["field_name"] or "目标价"),
+                "value_text": str(row["value_text"] or ""),
+                "extraction_method": extraction_method,
+            }
+        )
+    return values
+
+
+def _explicit_target_price_values(
+    conn: sqlite3.Connection, model_version_id: str
+) -> list[dict[str, Any]]:
+    if not {
+        "valuation_model_nodes",
+        "valuation_model_node_values",
+    }.issubset(
+        {str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    ):
+        return []
+    rows = conn.execute(
         """
         SELECT v.value_numeric, v.unit, v.sheet_name, v.cell_ref, v.evidence_id,
-               v.quality_status, v.confidence, n.period, n.scenario
+               v.quality_status, v.confidence, n.display_name, n.period, n.scenario
         FROM valuation_model_node_values v
         JOIN valuation_model_nodes n ON n.node_id=v.node_id
         WHERE v.model_version_id=? AND n.metric_key='target_price'
           AND v.value_numeric IS NOT NULL
-        ORDER BY CASE WHEN lower(COALESCE(n.scenario,'')) IN ('base','base case','基准')
-                      THEN 0 ELSE 1 END,
-                 CASE v.quality_status WHEN 'candidate_complete' THEN 0
-                      WHEN 'review_required' THEN 1 ELSE 2 END,
-                 v.confidence DESC
-        LIMIT 1
+        ORDER BY CASE v.quality_status WHEN 'candidate_complete' THEN 0
+                     WHEN 'review_required' THEN 1 ELSE 2 END,
+                 v.confidence DESC, v.sheet_name, v.cell_ref
         """,
         (model_version_id,),
-    ).fetchone()
-    if row is None:
+    ).fetchall()
+    values: list[dict[str, Any]] = []
+    seen: set[tuple[float, str, str]] = set()
+    for row in rows:
+        if not _is_verifiable_target_price(row):
+            continue
+        value = _safe_float(row["value_numeric"])
+        if value is None:
+            continue
+        scenario = _scenario_kind(row["scenario"])
+        source = f"{row['sheet_name']}!{row['cell_ref']}"
+        signature = (round(value, 10), scenario, source)
+        if signature in seen:
+            continue
+        seen.add(signature)
+        evidence_id = str(row["evidence_id"] or "")
+        values.append(
+            {
+                "value": value,
+                "unit": str(row["unit"] or ""),
+                "source": source,
+                "source_cells": [source],
+                "evidence_id": evidence_id,
+                "evidence_ids": [evidence_id] if evidence_id else [],
+                "quality_status": str(row["quality_status"] or ""),
+                "confidence": _safe_float(row["confidence"]),
+                "period": str(row["period"] or ""),
+                "scenario": scenario,
+                "derivation_method": "model_native",
+                "derivation_label": "模型原生",
+            }
+        )
+    return values
+
+
+def _cell_coordinates(cell_ref: Any) -> tuple[int, int] | None:
+    matched = re.fullmatch(r"\$?([A-Za-z]+)\$?(\d+)", str(cell_ref or "").strip())
+    if matched is None:
         return None
+    column = 0
+    for character in matched.group(1).upper():
+        column = column * 26 + ord(character) - ord("A") + 1
+    return int(matched.group(2)), column
+
+
+def _dcf_sensitivity_target_scenarios(
+    conn: sqlite3.Connection, model_version_id: str
+) -> list[dict[str, Any]]:
+    if not _table_exists(conn, "excel_cells") or not _table_exists(
+        conn, "valuation_model_versions"
+    ):
+        return []
+    version = conn.execute(
+        "SELECT doc_id FROM valuation_model_versions WHERE model_version_id=?",
+        (model_version_id,),
+    ).fetchone()
+    if version is None or not str(version["doc_id"] or ""):
+        return []
+    columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(excel_cells)")}
+    required = {"cell_id", "doc_id", "sheet_name", "cell_ref", "display_value", "numeric_value"}
+    if not required.issubset(columns):
+        return []
+    rows = conn.execute(
+        """
+        SELECT cell_id, sheet_name, cell_ref, display_value, numeric_value
+        FROM excel_cells
+        WHERE doc_id=? AND lower(sheet_name) LIKE '%dcf%'
+        ORDER BY sheet_name, cell_ref
+        """,
+        (str(version["doc_id"]),),
+    ).fetchall()
+    cells_by_sheet: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        coordinates = _cell_coordinates(row["cell_ref"])
+        if coordinates is None:
+            continue
+        cells_by_sheet.setdefault(str(row["sheet_name"]), []).append(
+            {
+                "cell_id": str(row["cell_id"]),
+                "cell_ref": str(row["cell_ref"]),
+                "text": _normalize(row["display_value"]),
+                "value": _safe_float(row["numeric_value"]),
+                "row": coordinates[0],
+                "column": coordinates[1],
+            }
+        )
+
+    best_table: dict[str, Any] | None = None
+    for sheet_name, cells in cells_by_sheet.items():
+        rate_headers = [
+            cell
+            for cell in cells
+            if cell["value"] is None
+            and (
+                cell["text"] == "rate" or "discount rate" in cell["text"] or cell["text"] == "wacc"
+            )
+        ]
+        value_headers = [
+            cell
+            for cell in cells
+            if cell["value"] is None and ("per share" in cell["text"] or "每股" in cell["text"])
+        ]
+        numeric_by_position = {
+            (cell["row"], cell["column"]): cell for cell in cells if cell["value"] is not None
+        }
+        for rate_header in rate_headers:
+            for value_header in value_headers:
+                if abs(rate_header["row"] - value_header["row"]) > 2:
+                    continue
+                first_data_row = max(rate_header["row"], value_header["row"]) + 1
+                pairs: list[dict[str, Any]] = []
+                for row_number in range(first_data_row, first_data_row + 20):
+                    rate_cell = numeric_by_position.get((row_number, rate_header["column"]))
+                    value_cell = numeric_by_position.get((row_number, value_header["column"]))
+                    if rate_cell is None or value_cell is None:
+                        continue
+                    rate = _safe_float(rate_cell["value"])
+                    per_share = _safe_float(value_cell["value"])
+                    if rate is None or per_share is None or not (0.01 <= rate <= 0.30):
+                        continue
+                    if not (0 < per_share < 100_000):
+                        continue
+                    pairs.append(
+                        {
+                            "rate": rate,
+                            "value": per_share,
+                            "rate_cell": rate_cell,
+                            "value_cell": value_cell,
+                        }
+                    )
+                pairs.sort(key=lambda item: item["rate"])
+                if len(pairs) < 3:
+                    continue
+                decreasing_steps = sum(
+                    pairs[index]["value"] > pairs[index + 1]["value"]
+                    for index in range(len(pairs) - 1)
+                )
+                if decreasing_steps / (len(pairs) - 1) < 0.75:
+                    continue
+                candidate = {
+                    "sheet_name": sheet_name,
+                    "pairs": pairs,
+                    "score": len(pairs),
+                }
+                if best_table is None or candidate["score"] > best_table["score"]:
+                    best_table = candidate
+    if best_table is None:
+        return []
+
+    pairs = best_table["pairs"]
+    wacc_values: list[float] = []
+    if {"valuation_model_nodes", "valuation_model_node_values"}.issubset(
+        {str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    ):
+        wacc_rows = conn.execute(
+            """
+            SELECT DISTINCT v.value_numeric
+            FROM valuation_model_node_values v
+            JOIN valuation_model_nodes n ON n.node_id=v.node_id
+            WHERE v.model_version_id=? AND n.metric_key='wacc'
+              AND v.value_numeric BETWEEN 0.01 AND 0.30
+            """,
+            (model_version_id,),
+        ).fetchall()
+        wacc_values = [
+            value for row in wacc_rows if (value := _safe_float(row["value_numeric"])) is not None
+        ]
+    table_midpoint = pairs[len(pairs) // 2]["rate"]
+    base_wacc = (
+        min(wacc_values, key=lambda value: abs(value - table_midpoint))
+        if wacc_values
+        else table_midpoint
+    )
+    scenario_specs = (
+        ("base", 0.0),
+        ("upside", -_DCF_WACC_SCENARIO_DELTA),
+        ("downside", _DCF_WACC_SCENARIO_DELTA),
+    )
+    selected: list[tuple[str, float, dict[str, Any]]] = []
+    for scenario, delta in scenario_specs:
+        desired_rate = base_wacc + delta
+        pair = min(pairs, key=lambda item: abs(item["rate"] - desired_rate))
+        if abs(pair["rate"] - desired_rate) > 0.0051:
+            return []
+        selected.append((scenario, delta, pair))
+    if len({item[2]["rate"] for item in selected}) != len(selected):
+        return []
+
+    results: list[dict[str, Any]] = []
+    for scenario, delta, pair in selected:
+        rate_source = f"{best_table['sheet_name']}!{pair['rate_cell']['cell_ref']}"
+        value_source = f"{best_table['sheet_name']}!{pair['value_cell']['cell_ref']}"
+        evidence_ids = [
+            f"cell:{pair['rate_cell']['cell_id']}",
+            f"cell:{pair['value_cell']['cell_id']}",
+        ]
+        results.append(
+            {
+                "value": pair["value"],
+                "unit": "CNY/share",
+                "source": value_source,
+                "source_cells": [rate_source, value_source],
+                "evidence_id": evidence_ids[-1],
+                "evidence_ids": evidence_ids,
+                "quality_status": "sensitivity_derived",
+                "confidence": 0.9,
+                "period": "估值日",
+                "scenario": scenario,
+                "derivation_method": "dcf_wacc_sensitivity",
+                "derivation_label": "敏感性派生",
+                "assumption_name": "WACC",
+                "assumption_value": pair["rate"],
+                "base_assumption_value": base_wacc,
+                "assumption_delta": delta,
+            }
+        )
+    return results
+
+
+def _model_bvps_value(conn: sqlite3.Connection, model_version_id: str) -> dict[str, Any] | None:
+    if not _table_exists(conn, "excel_cells") or not _table_exists(
+        conn, "valuation_model_versions"
+    ):
+        return None
+    version = conn.execute(
+        "SELECT doc_id FROM valuation_model_versions WHERE model_version_id=?",
+        (model_version_id,),
+    ).fetchone()
+    if version is None or not str(version["doc_id"] or ""):
+        return None
+    columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(excel_cells)")}
+    required = {"cell_id", "doc_id", "sheet_name", "cell_ref", "display_value", "numeric_value"}
+    if not required.issubset(columns):
+        return None
+    rows = conn.execute(
+        """
+        SELECT cell_id, sheet_name, cell_ref, display_value, numeric_value
+        FROM excel_cells
+        WHERE doc_id=?
+        ORDER BY sheet_name, cell_ref
+        """,
+        (str(version["doc_id"]),),
+    ).fetchall()
+    cells_by_sheet: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        coordinates = _cell_coordinates(row["cell_ref"])
+        if coordinates is None:
+            continue
+        cells_by_sheet.setdefault(str(row["sheet_name"]), []).append(
+            {
+                "cell_id": str(row["cell_id"]),
+                "cell_ref": str(row["cell_ref"]),
+                "text": _normalize(row["display_value"]),
+                "value": _safe_float(row["numeric_value"]),
+                "row": coordinates[0],
+                "column": coordinates[1],
+            }
+        )
+
+    candidates: list[dict[str, Any]] = []
+    for sheet_name, cells in cells_by_sheet.items():
+        labels = [
+            cell
+            for cell in cells
+            if (
+                "book value per share" in cell["text"]
+                or cell["text"] == "bvps"
+                or "每股净资产" in cell["text"]
+            )
+            and not re.search(r"\bfd\b|diluted", cell["text"])
+        ]
+        for label in labels:
+            for value_cell in cells:
+                value = _safe_float(value_cell["value"])
+                if (
+                    value is None
+                    or value <= 0
+                    or value_cell["row"] != label["row"]
+                    or value_cell["column"] <= label["column"]
+                ):
+                    continue
+                period_cells = [
+                    cell
+                    for cell in cells
+                    if cell["column"] == value_cell["column"]
+                    and cell["row"] < label["row"]
+                    and re.fullmatch(r"20\d{2}e?", cell["text"])
+                ]
+                if not period_cells:
+                    continue
+                period_cell = max(period_cells, key=lambda cell: cell["row"])
+                period = str(period_cell["text"]).upper()
+                year = int(period[:4])
+                candidates.append(
+                    {
+                        "value": value,
+                        "unit": "CNY/share",
+                        "period": period,
+                        "year": year,
+                        "is_forecast": period.endswith("E"),
+                        "source": f"{sheet_name}!{value_cell['cell_ref']}",
+                        "source_cells": [
+                            f"{sheet_name}!{label['cell_ref']}",
+                            f"{sheet_name}!{period_cell['cell_ref']}",
+                            f"{sheet_name}!{value_cell['cell_ref']}",
+                        ],
+                        "evidence_id": f"cell:{value_cell['cell_id']}",
+                        "evidence_ids": [
+                            f"cell:{label['cell_id']}",
+                            f"cell:{period_cell['cell_id']}",
+                            f"cell:{value_cell['cell_id']}",
+                        ],
+                    }
+                )
+    if not candidates:
+        return None
+    forecast_candidates = [item for item in candidates if item["is_forecast"]]
+    if forecast_candidates:
+        selected = min(forecast_candidates, key=lambda item: item["year"])
+    else:
+        selected = max(candidates, key=lambda item: item["year"])
+    return {key: value for key, value in selected.items() if key not in {"year", "is_forecast"}}
+
+
+def _model_valuation_date_from_cells(
+    conn: sqlite3.Connection,
+    model_version_id: str,
+) -> dict[str, Any] | None:
+    if not _table_exists(conn, "excel_cells") or not _table_exists(
+        conn, "valuation_model_versions"
+    ):
+        return None
+    version = conn.execute(
+        "SELECT doc_id FROM valuation_model_versions WHERE model_version_id=?",
+        (model_version_id,),
+    ).fetchone()
+    if version is None or not str(version["doc_id"] or ""):
+        return None
+    columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(excel_cells)")}
+    required = {"cell_id", "doc_id", "sheet_name", "cell_ref", "display_value"}
+    if not required.issubset(columns):
+        return None
+    projection = ["cell_id", "sheet_name", "cell_ref", "display_value"]
+    projection.extend(
+        column for column in ("raw_value", "row_label", "col_label") if column in columns
+    )
+    rows = conn.execute(
+        f"SELECT {', '.join(projection)} FROM excel_cells WHERE doc_id=? "
+        "ORDER BY sheet_name, cell_ref",
+        (str(version["doc_id"]),),
+    ).fetchall()
+    for row in rows:
+        row_keys = set(row.keys())
+        labels = " ".join(
+            _normalize(row[key])
+            for key in ("row_label", "col_label")
+            if key in row_keys and row[key]
+        )
+        if not ("valuation date" in labels or "估值日" in labels or "估值日期" in labels):
+            continue
+        raw_value = str(row["display_value"] or "").strip()
+        match = re.search(
+            r"(?P<year>20\d{2})[-/.](?P<month>\d{1,2})[-/.](?P<day>\d{1,2})", raw_value
+        )
+        if match is None:
+            continue
+        try:
+            parsed = date(
+                int(match.group("year")),
+                int(match.group("month")),
+                int(match.group("day")),
+            )
+        except ValueError:
+            continue
+        source = f"{row['sheet_name']}!{row['cell_ref']}"
+        return {
+            "value": parsed.isoformat(),
+            "source": source,
+            "evidence_id": f"cell:{row['cell_id']}",
+            "evidence_ids": [f"cell:{row['cell_id']}"],
+            "source_cells": [source],
+        }
+    return None
+
+
+def _target_price_analysis(conn: sqlite3.Connection, model_version_id: str) -> dict[str, Any]:
+    agent_nodes = _agent_target_price_values(conn, model_version_id)
+    evidence_nodes = agent_nodes or _explicit_target_price_values(conn, model_version_id)
+    by_scenario: dict[str, dict[str, Any]] = {}
+    for row in evidence_nodes:
+        by_scenario.setdefault(str(row["scenario"]), row)
+    if {"base", "upside", "downside"}.issubset(by_scenario):
+        scenarios = [by_scenario[key] for key in ("base", "upside", "downside")]
+        method = "agent_semantic_target_price" if agent_nodes else "model_native"
+    elif agent_nodes:
+        base = dict(agent_nodes[0])
+        base["scenario"] = "base"
+        scenarios = [base]
+        method = "agent_semantic_target_price"
+    else:
+        derived = _dcf_sensitivity_target_scenarios(conn, model_version_id)
+        if derived:
+            scenarios = derived
+            method = "dcf_wacc_sensitivity"
+        elif evidence_nodes:
+            base = dict(evidence_nodes[0])
+            base["scenario"] = "base"
+            scenarios = [base]
+            method = "single_target_base"
+        else:
+            scenarios = []
+            method = "unavailable"
+    bvps = _model_bvps_value(conn, model_version_id)
+    if bvps:
+        for scenario in scenarios:
+            scenario["bvps"] = bvps["value"]
+            scenario["bvps_period"] = bvps["period"]
+            scenario["bvps_source"] = bvps["source"]
+            scenario["pbv_implied"] = _safe_float(scenario.get("value")) / bvps["value"]
+    scenarios.sort(key=lambda row: _SCENARIO_ORDER.get(str(row.get("scenario")), 9))
     return {
-        "value": _safe_float(row["value_numeric"]),
-        "unit": str(row["unit"] or ""),
-        "source": f"{row['sheet_name']}!{row['cell_ref']}",
-        "evidence_id": str(row["evidence_id"] or ""),
-        "quality_status": str(row["quality_status"] or ""),
-        "period": str(row["period"] or ""),
-        "scenario": str(row["scenario"] or ""),
+        "scenarios": scenarios,
+        "evidence_nodes": evidence_nodes,
+        "method": method,
+        "bvps": bvps,
+        "valuation_date": _model_valuation_date_from_cells(conn, model_version_id),
     }
+
+
+def _target_price_values(conn: sqlite3.Connection, model_version_id: str) -> list[dict[str, Any]]:
+    return list(_target_price_analysis(conn, model_version_id)["scenarios"])
+
+
+def _target_price_value(conn: sqlite3.Connection, model_version_id: str) -> dict[str, Any] | None:
+    values = _target_price_values(conn, model_version_id)
+    return values[0] if values else None
 
 
 def _upside(target: float | None, close: float | None) -> float | None:
     if target is None or close is None or abs(close) <= 1e-12:
         return None
     return target / close - 1.0
+
+
+def _hydrate_price_comparison_targets(
+    price_comparison: dict[str, Any], target_analysis: dict[str, Any]
+) -> dict[str, Any]:
+    targets = [dict(row) for row in target_analysis.get("scenarios") or []]
+    if not targets:
+        return price_comparison
+    target = targets[0]
+    latest_close = _safe_float(price_comparison.get("latest_close"))
+    benchmark_close = _safe_float(price_comparison.get("benchmark_close"))
+    for scenario in targets:
+        scenario["benchmark_upside"] = _upside(_safe_float(scenario.get("value")), benchmark_close)
+        scenario["latest_upside"] = _upside(_safe_float(scenario.get("value")), latest_close)
+    latest_moves = [
+        value
+        for scenario in targets
+        if (value := _safe_float(scenario.get("latest_upside"))) is not None
+    ]
+    positive_moves = [value for value in latest_moves if value > 0]
+    negative_moves = [value for value in latest_moves if value < 0]
+    metadata = price_comparison.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+        price_comparison["metadata"] = metadata
+    metadata.update(
+        {
+            "target_quality_status": target.get("quality_status", ""),
+            "target_period": target.get("period", ""),
+            "target_scenario": target.get("scenario", ""),
+            "target_scenarios": targets,
+            "target_scenario_method": target_analysis.get("method", ""),
+            "target_price_evidence_nodes": target_analysis.get("evidence_nodes") or [],
+            "bvps": target_analysis.get("bvps"),
+            "scenario_disclaimer": "幅度比仅衡量目标价涨跌空间，不代表情景发生概率。",
+            "upside_to_downside": (
+                max(positive_moves) / abs(min(negative_moves))
+                if positive_moves and negative_moves
+                else None
+            ),
+        }
+    )
+    price_comparison.update(
+        {
+            "target_price": target.get("value"),
+            "target_unit": target.get("unit", ""),
+            "target_source": target.get("source", ""),
+            "target_evidence_id": target.get("evidence_id", ""),
+            "implied_upside": _upside(_safe_float(target.get("value")), benchmark_close),
+            "latest_upside": _upside(_safe_float(target.get("value")), latest_close),
+        }
+    )
+    return price_comparison
 
 
 def refresh_price_comparison(
@@ -3028,7 +3640,9 @@ def refresh_price_comparison(
         except ValueError:
             effective_date = None
     effective_date = effective_date or _valuation_date(version)
-    target = _target_price_value(conn, model_version_id)
+    target_analysis = _target_price_analysis(conn, model_version_id)
+    targets = list(target_analysis["scenarios"])
+    target = targets[0] if targets else None
     provider_name = str(getattr(provider, "name", type(provider).__name__))
     result: dict[str, Any] = {
         "price_comparison_id": comparison_id,
@@ -3056,6 +3670,11 @@ def refresh_price_comparison(
             "target_quality_status": target.get("quality_status", "") if target else "",
             "target_period": target.get("period", "") if target else "",
             "target_scenario": target.get("scenario", "") if target else "",
+            "target_scenarios": targets,
+            "target_scenario_method": target_analysis["method"],
+            "target_price_evidence_nodes": target_analysis["evidence_nodes"],
+            "bvps": target_analysis.get("bvps"),
+            "scenario_disclaimer": "幅度比仅衡量目标价涨跌空间，不代表情景发生概率。",
             "valuation_date_method": (
                 "agent_skill"
                 if valuation_date_override and effective_date
@@ -3156,6 +3775,28 @@ def refresh_price_comparison(
                 result["benchmark_close"] = benchmark["close"]
             result["implied_upside"] = _upside(result["target_price"], result["benchmark_close"])
             result["latest_upside"] = _upside(result["target_price"], result["latest_close"])
+            scenario_rows = result["metadata"].get("target_scenarios", [])
+            for scenario_row in scenario_rows:
+                scenario_row["benchmark_upside"] = _upside(
+                    _safe_float(scenario_row.get("value")), result["benchmark_close"]
+                )
+                scenario_row["latest_upside"] = _upside(
+                    _safe_float(scenario_row.get("value")), result["latest_close"]
+                )
+            latest_scenario_moves = [
+                _safe_float(item.get("latest_upside")) for item in scenario_rows
+            ]
+            positive_moves = [
+                value for value in latest_scenario_moves if value is not None and value > 0
+            ]
+            negative_moves = [
+                value for value in latest_scenario_moves if value is not None and value < 0
+            ]
+            result["metadata"]["upside_to_downside"] = (
+                max(positive_moves) / abs(min(negative_moves))
+                if positive_moves and negative_moves
+                else None
+            )
             missing = []
             if not target:
                 missing.append("模型目标价")
@@ -3295,9 +3936,7 @@ def refresh_model_metric_values(
         "skill_extraction": {
             **skill_extraction,
             "manual_metric_keys": [
-                str(item.get("metric_key"))
-                for item in manual_overrides
-                if item.get("metric_key")
+                str(item.get("metric_key")) for item in manual_overrides if item.get("metric_key")
             ],
         },
     }
@@ -4262,8 +4901,8 @@ def latest_metric_payload(
                     "model_quality_status": "",
                     "evidence_ids": [],
                     "created_at": "",
-                "is_stale": False,
-                "identity_snapshot": {},
+                    "is_stale": False,
+                    "identity_snapshot": {},
                 },
             )
         )
@@ -4280,6 +4919,30 @@ def latest_metric_payload(
         if price_row:
             price_comparison = dict(price_row)
             price_comparison["metadata"] = _decode(price_comparison.pop("metadata_json", None), {})
+    current_target_analysis = _target_price_analysis(conn, model_version_id)
+    if current_target_analysis["scenarios"]:
+        if price_comparison is None:
+            price_comparison = {
+                "price_comparison_id": "",
+                "snapshot_id": str(snapshot["snapshot_id"] if snapshot else ""),
+                "provider": str(snapshot["provider"] if snapshot else ""),
+                "provider_symbol": "",
+                "currency": "CNY",
+                "valuation_date": "",
+                "benchmark_trade_date": "",
+                "benchmark_close": None,
+                "latest_trade_date": "",
+                "latest_close": None,
+                "implied_upside": None,
+                "latest_upside": None,
+                "status": "partial",
+                "error_message": "暂无可用行情，已展示模型估值情景。",
+                "metadata": {},
+                "created_at": "",
+            }
+        price_comparison = _hydrate_price_comparison_targets(
+            price_comparison, current_target_analysis
+        )
     cards = []
     for row in conn.execute(
         """
@@ -4316,9 +4979,7 @@ def latest_metric_payload(
                 "error_message": snapshot["error_message"] or "",
                 "provider_attempts": provider_attempts,
                 "created_at": snapshot["created_at"],
-                "is_stale": bool(
-                    snapshot["is_stale"] if "is_stale" in snapshot_columns else 0
-                ),
+                "is_stale": bool(snapshot["is_stale"] if "is_stale" in snapshot_columns else 0),
                 "identity_snapshot": _decode(
                     snapshot["identity_snapshot_json"]
                     if "identity_snapshot_json" in snapshot_columns

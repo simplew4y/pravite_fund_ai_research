@@ -92,6 +92,34 @@ def _create_documents(database: Path, *document_ids: str, dataset_id: str = "dem
         )
 
 
+def _register_project(
+    workspace: Path,
+    dataset_id: str,
+    *,
+    name: str,
+    company_name: str = "",
+    company_ticker: str = "",
+) -> None:
+    with sqlite3.connect(workspace / "datasets.sqlite3") as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS datasets (
+                dataset_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                company_name TEXT NOT NULL DEFAULT '',
+                company_ticker TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO datasets (dataset_id, name, company_name, company_ticker)
+            VALUES (?, ?, ?, ?)
+            """,
+            (dataset_id, name, company_name, company_ticker),
+        )
+
+
 def _confirmed_baseline(database: Path, *candidates: dict[str, Any]) -> dict[str, Any]:
     _target(database)
     tracking.upsert_candidates(
@@ -218,6 +246,63 @@ def test_parser_can_localize_an_unedited_reviewed_label_without_changing_its_val
     assert localized["field_name"] == "扣非净利润"
     assert localized["status"] == "verified"
     assert localized["value_numeric"] == 5.5
+
+
+def test_same_value_model_projection_refreshes_provenance_without_changing_review(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "collection.sqlite3"
+    _target(database)
+    original = _candidate(
+        field_key="valuation_assumption.target_price",
+        field_name="目标价",
+        value=107.32161372122876,
+        document_id="doc-model",
+    )
+    original.update(
+        {
+            "candidate_id": "ifc_valuation_target",
+            "category": "valuation_assumption",
+            "unit": "CNY/share",
+            "report_period": "估值日",
+            "metadata": {
+                "candidate_owner": "valuation_model",
+                "extraction_method": "valuation_model_deterministic",
+            },
+        }
+    )
+    tracking.upsert_candidates(database, "demo", [dict(original, status="verified")])
+
+    refreshed_payload = dict(original, field_name="DCF每股合理价值", report_period="2022-10-26")
+    refreshed_payload["evidence"] = [
+        {
+            "evidence_id": "cell-target",
+            "document_id": "doc-model",
+            "document_name": "model.xlsx",
+            "sheet_name": "DCF",
+            "cell_range": "N27",
+            "source_text": "基准目标价：107.32161372122876 CNY/share",
+        }
+    ]
+    refreshed_payload["metadata"] = {
+        **original["metadata"],
+        "valuation_date": "2022-10-26",
+        "valuation_model_stale": True,
+    }
+    refreshed = tracking.upsert_candidates(database, "demo", [refreshed_payload])[0]
+
+    assert refreshed["status"] == "verified"
+    assert refreshed["value_numeric"] == pytest.approx(107.32161372122876)
+    assert refreshed["field_name"] == "DCF每股合理价值"
+    assert refreshed["report_period"] == "2022-10-26"
+    assert refreshed["metadata"]["valuation_model_stale"] is True
+    assert refreshed["evidence"][0]["cell_range"] == "N27"
+
+    changed_value = dict(refreshed_payload, value_numeric=108.0)
+    changed_value["metadata"] = {**refreshed_payload["metadata"], "valuation_date": "2023-01-01"}
+    protected = tracking.upsert_candidates(database, "demo", [changed_value])[0]
+    assert protected["value_numeric"] == pytest.approx(107.32161372122876)
+    assert protected["metadata"]["valuation_date"] == "2022-10-26"
 
 
 def test_full_refresh_removes_only_stale_unreviewed_parser_candidates(tmp_path: Path) -> None:
@@ -436,6 +521,64 @@ def test_unreviewed_decision_candidates_prefer_canonical_financial_and_valuation
         "valuation_assumption.target_price",
     ]
     assert len(tracking.list_candidates(database, "demo")) == 4
+
+
+def test_target_price_remains_visible_when_secondary_valuation_assumption_is_verified(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "collection.sqlite3"
+    _target(database)
+    equity_risk_premium = _candidate(
+        field_key="valuation_assumption.equity_risk_premium",
+        field_name="股权风险溢价",
+        value=0.065,
+        status="verified",
+        document_id="doc-risk-premium",
+    )
+    equity_risk_premium.update(
+        {
+            "category": "valuation_assumption",
+            "value_text": "6.5%",
+            "unit": "%",
+            "confidence": 0.95,
+            "report_period": "2018",
+        }
+    )
+    target_price = _candidate(
+        field_key="valuation_assumption.target_price",
+        field_name="目标价",
+        value=1840.7,
+        document_id="doc-target-price",
+    )
+    target_price.update(
+        {
+            "category": "valuation_assumption",
+            "value_text": "1,841",
+            "unit": "CNY/share",
+            "currency": "CNY",
+            "confidence": 0.9,
+            "report_period": "2027E",
+        }
+    )
+    inserted = tracking.upsert_candidates(
+        database,
+        "demo",
+        [equity_risk_premium, target_price],
+        actor="agent",
+    )
+    tracking.confirm_baseline(
+        database,
+        "demo",
+        candidate_ids=[inserted[0]["candidate_id"]],
+        confirmed_by="reviewer",
+    )
+
+    decision_candidates = tracking.list_decision_candidates(database, "demo")
+
+    assert len(decision_candidates) == 1
+    assert decision_candidates[0]["field_key"] == "valuation_assumption.target_price"
+    assert decision_candidates[0]["value_numeric"] == pytest.approx(1840.7)
+    assert decision_candidates[0]["status"] == "pending_confirmation"
 
 
 def test_decision_period_ranking_is_semantic_and_stable_for_mixed_periods(
@@ -789,9 +932,7 @@ def test_manual_baseline_revision_rejects_invalid_noop_stale_and_inactive_reques
                 {"baseline_field_id": field["baseline_field_id"], "value_numeric": 5.3},
             ],
         )
-    with pytest.raises(
-        tracking.InvestmentTrackingNotFoundError, match="baseline field not found"
-    ):
+    with pytest.raises(tracking.InvestmentTrackingNotFoundError, match="baseline field not found"):
         tracking.revise_baseline(
             database,
             "demo",
@@ -850,9 +991,7 @@ def test_manual_baseline_revision_rejects_invalid_noop_stale_and_inactive_reques
         "demo",
         base_baseline_version_id=first["baseline_version_id"],
         change_reason="有效修订",
-        field_updates=[
-            {"baseline_field_id": field["baseline_field_id"], "value_numeric": 5.4}
-        ],
+        field_updates=[{"baseline_field_id": field["baseline_field_id"], "value_numeric": 5.4}],
     )
     with pytest.raises(
         tracking.InvestmentTrackingConflictError, match="no longer current"
@@ -886,9 +1025,7 @@ def test_manual_baseline_revision_rejects_invalid_noop_stale_and_inactive_reques
             "UPDATE investment_tracking_targets SET tracking_status='ended' "
             "WHERE dataset_id='demo'"
         )
-    with pytest.raises(
-        tracking.InvestmentTrackingConflictError, match="not active"
-    ) as inactive:
+    with pytest.raises(tracking.InvestmentTrackingConflictError, match="not active") as inactive:
         tracking.revise_baseline(
             database,
             "demo",
@@ -1127,13 +1264,90 @@ def test_http_contract_uses_security_and_locator_names(
     assert client.get(f"{base}/baselines/current").json()["baseline"]["version_no"] == 1
 
 
+def test_target_is_created_automatically_from_project_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "sungrow" / "meta" / "collection.sqlite3"
+    database.parent.mkdir(parents=True)
+    database.touch()
+    _register_project(
+        tmp_path,
+        "sungrow",
+        name="阳光电源",
+        company_ticker="300274",
+    )
+    monkeypatch.setattr(routes, "_dataset_workspace_root", lambda: tmp_path)
+    app = FastAPI()
+    app.include_router(routes.create_private_fund_investment_tracking_router(), prefix="/v1")
+    client = TestClient(app)
+
+    response = client.get("/v1/private-fund/projects/sungrow/investment-tracking/target")
+
+    assert response.status_code == 200
+    target = response.json()["target"]
+    assert target["security_name"] == "阳光电源"
+    assert target["security_code"] == "300274.SZ"
+    assert target["market"] == "A股"
+    assert target["exchange"] == "SZ"
+    assert target["currency"] == "CNY"
+    assert target["metadata"]["identity_auto_created"] is True
+    assert target["metadata"]["identity_sources"] == [
+        "project_registry",
+        "security_directory",
+    ]
+    assert tracking.get_target(database, "sungrow") is not None
+
+
+def test_target_identity_falls_back_to_indexed_document_filename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset_id = "dataset_abcdef"
+    database = tmp_path / dataset_id / "meta" / "collection.sqlite3"
+    database.parent.mkdir(parents=True)
+    _create_documents(database, "doc-sungrow", dataset_id=dataset_id)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "UPDATE documents SET original_filename=? WHERE doc_id=?",
+            ("阳光电源300274近况交流会.pdf", "doc-sungrow"),
+        )
+    _register_project(tmp_path, dataset_id, name=dataset_id)
+    monkeypatch.setattr(routes, "_dataset_workspace_root", lambda: tmp_path)
+    app = FastAPI()
+    app.include_router(routes.create_private_fund_investment_tracking_router(), prefix="/v1")
+    client = TestClient(app)
+
+    response = client.get(f"/v1/private-fund/projects/{dataset_id}/investment-tracking/target")
+
+    assert response.status_code == 200
+    target = response.json()["target"]
+    assert target["security_name"] == "阳光电源"
+    assert target["security_code"] == "300274.SZ"
+    assert target["metadata"]["identity_sources"] == [
+        "indexed_documents",
+        "security_directory",
+    ]
+
+
 def test_extract_route_upserts_deterministic_candidates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     database = tmp_path / "demo" / "meta" / "collection.sqlite3"
     database.parent.mkdir(parents=True)
     database.touch()
+    _register_project(
+        tmp_path,
+        "demo",
+        name="示例股份",
+        company_name="示例股份",
+        company_ticker="300001",
+    )
     monkeypatch.setattr(routes, "_dataset_workspace_root", lambda: tmp_path)
+    extraction_client = object()
+    monkeypatch.setattr(
+        routes,
+        "_load_investment_extraction_llm_client",
+        lambda dataset_id: extraction_client if dataset_id == "demo" else None,
+    )
     fake_module = ModuleType("omnigent.server.private_fund_investment_extraction")
 
     def fake_extract(
@@ -1145,7 +1359,7 @@ def test_extract_route_upserts_deterministic_candidates(
         assert collection_db == database
         assert dataset_id == "demo"
         assert document_ids == ["doc-annual-report"]
-        assert llm_client is None
+        assert llm_client is extraction_client
         return {"candidates": [_candidate()], "summary": {"document_count": 1}}
 
     fake_module.extract_investment_candidates = fake_extract  # type: ignore[attr-defined]
@@ -1156,18 +1370,13 @@ def test_extract_route_upserts_deterministic_candidates(
     app.include_router(routes.create_private_fund_investment_tracking_router(), prefix="/v1")
     client = TestClient(app)
     base = "/v1/private-fund/projects/demo/investment-tracking"
-    assert (
-        client.put(
-            f"{base}/target",
-            json={"security_name": "示例股份", "security_code": "300001.SZ"},
-        ).status_code
-        == 200
-    )
 
     response = client.post(f"{base}/extract", json={"document_ids": ["doc-annual-report"]})
     assert response.status_code == 200
     assert response.json()["summary"] == {"document_count": 1, "candidate_count": 1}
     assert response.json()["candidates"][0]["field_key"] == "financial.adjusted_net_profit"
+    assert response.json()["candidates"][0]["dataset_id"] == "demo"
+    assert tracking.get_target(database, "demo")["company_ticker"] == "300001.SZ"  # type: ignore[index]
 
 
 def test_extract_route_decision_view_returns_five_and_persists_every_raw_candidate(
@@ -1392,6 +1601,97 @@ def test_post_event_matches_baseline_calculates_deviation_and_recalculates_alert
     assert retriggered["priority"] == "critical"
     with pytest.raises(tracking.InvestmentTrackingNotFoundError):
         tracking.get_post_event(database, "another-dataset", event["event_id"])
+
+
+def test_post_metric_linkage_matches_aliases_across_periods_and_aligns_percentages(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "collection.sqlite3"
+    margin = _candidate(
+        field_key="financial_metric.storage_gross_margin",
+        field_name="储能业务毛利率",
+        value=27.0,
+        document_id="doc-margin-baseline",
+    )
+    margin.update(
+        {
+            "value_type": "percent",
+            "unit": "%",
+            "currency": "",
+            "report_period": "2026E",
+            "scope": "储能业务",
+            "metadata": {
+                "numeric_metrics": [
+                    {
+                        "key": "gross_margin_low",
+                        "label": "毛利率下限",
+                        "value": 25.0,
+                        "unit": "%",
+                        "role": "range_lower",
+                        "comparison": "floor",
+                    }
+                ]
+            },
+        }
+    )
+    baseline = _confirmed_baseline(database, margin)
+    baseline_field_id = baseline["fields"][0]["baseline_field_id"]
+    tracking.put_alert_rule(
+        database,
+        "demo",
+        baseline_field_id,
+        {
+            "comparison_mode": "absolute_below",
+            "threshold_numeric": 25.0,
+            "severity": "critical",
+            "active": True,
+        },
+    )
+    later_margin = _candidate(
+        field_key="financial_metric.gross_margin",
+        field_name="毛利率",
+        value=0.24,
+        document_id="doc-margin-2027",
+    )
+    later_margin.update(
+        {
+            "value_type": "percent",
+            "unit": "%",
+            "currency": "",
+            "report_period": "FY2027",
+            "scope": "",
+        }
+    )
+
+    event = tracking.create_post_event(
+        database,
+        "demo",
+        [later_margin],
+        document_ids=["doc-margin-2027"],
+        event_type="financial_report",
+    )
+
+    observation = event["observations"][0]
+    assert observation["baseline_field_id"] == baseline_field_id
+    assert observation["value_numeric"] == pytest.approx(24.0)
+    assert observation["baseline_value"] == pytest.approx(27.0)
+    assert observation["absolute_deviation"] == pytest.approx(-3.0)
+    assert observation["relative_deviation"] == pytest.approx(-3 / 27)
+
+    linkage = tracking.get_post_metric_links(database, "demo")
+    assert linkage["summary"] == {
+        "metric_count": 2,
+        "linked_count": 2,
+        "awaiting_count": 0,
+        "alert_count": 1,
+    }
+    primary, floor = linkage["links"]
+    assert primary["latest_value"] == pytest.approx(24.0)
+    assert primary["latest_period"] == "FY2027"
+    assert primary["rule_active"] is True
+    assert floor["baseline_value"] == pytest.approx(25.0)
+    assert floor["latest_value"] == pytest.approx(24.0)
+    assert floor["status"] == "breached"
 
 
 def test_adjust_baseline_is_versioned_preserves_fields_and_is_idempotent(
@@ -1632,6 +1932,10 @@ def test_post_investment_http_flow_extracts_warns_and_records_judgment(
     assert event["observations"][0]["relative_deviation"] == pytest.approx(-0.12)
     assert client.get(f"{base}/post-events").json()["events"][0]["event_id"] == event_id
     assert client.get(f"{base}/post-events/{event_id}").json()["event"] == event
+    metric_links = client.get(f"{base}/metric-links")
+    assert metric_links.status_code == 200
+    assert metric_links.json()["summary"]["linked_count"] == 1
+    assert metric_links.json()["links"][0]["latest_value"] == pytest.approx(4.84)
 
     repeated = client.post(
         f"{base}/post-events/extract",

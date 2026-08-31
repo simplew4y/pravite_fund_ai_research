@@ -5,8 +5,11 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from omnigent.server import private_fund_investment_agent
+from omnigent.server import private_fund_investment_extraction as extraction
 from omnigent.server.private_fund_investment_extraction import (
     extract_investment_candidates,
+    investment_extraction_summary,
 )
 
 
@@ -130,6 +133,122 @@ class _FailingExtractionClient:
     ) -> str:
         del messages, max_tokens, temperature
         raise RuntimeError("model unavailable")
+
+
+class _FakeAgentExtractionClient:
+    def __init__(self) -> None:
+        self.round = 0
+        self.tool_names: set[str] = set()
+        self.overview: dict[str, Any] = {}
+
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> str:
+        del messages, max_tokens, temperature
+        raise AssertionError("the evidence-packet fallback must not run")
+
+    def chat_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]],
+        tool_choice: str | dict[str, Any] = "auto",
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> dict[str, Any]:
+        assert max_tokens == 4_000
+        assert temperature == 0.0
+        assert tool_choice == "auto"
+        self.tool_names = {str(item["function"]["name"]) for item in tools}
+        self.round += 1
+        if self.round == 1:
+            searches = {
+                "investment_logic": "渠道覆盖",
+                "financial_metric": "扣非净利润",
+                "valuation_assumption": "WACC",
+                "risk": "原材料 风险",
+                "invalidation_condition": "毛利率 低于",
+            }
+            calls = [
+                {
+                    "id": "overview",
+                    "type": "function",
+                    "function": {
+                        "name": "private_fund_workbook_overview",
+                        "arguments": "{}",
+                    },
+                }
+            ]
+            calls.extend(
+                {
+                    "id": f"search-{category}",
+                    "type": "function",
+                    "function": {
+                        "name": "private_fund_dataset_search",
+                        "arguments": json.dumps(
+                            {"category": category, "query": query}, ensure_ascii=False
+                        ),
+                    },
+                }
+                for category, query in searches.items()
+            )
+            return {"role": "assistant", "content": None, "tool_calls": calls}
+        if self.round == 2:
+            overview_message = next(
+                item for item in messages if item.get("tool_call_id") == "overview"
+            )
+            self.overview = json.loads(str(overview_message["content"]))
+            return {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "detail-neutral",
+                        "type": "function",
+                        "function": {
+                            "name": "private_fund_source_detail",
+                            "arguments": json.dumps(
+                                {"evidence_id": "chunk:neutral", "context_radius": 1}
+                            ),
+                        },
+                    }
+                ],
+            }
+        return {
+            "role": "assistant",
+            "content": json.dumps(
+                {
+                    "candidates": [
+                        {
+                            "category": "investment_logic",
+                            "field_key": "investment_logic.channel_expansion",
+                            "field_name": "渠道扩张",
+                            "value_type": "text",
+                            "value_numeric": None,
+                            "value_text": "渠道覆盖扩大至八十个城市。",
+                            "unit": "",
+                            "currency": "",
+                            "report_period": "",
+                            "scope": "国内渠道",
+                            "confidence": 0.86,
+                            "evidence_ids": ["chunk:neutral"],
+                            "evidence_quotes": [
+                                {
+                                    "evidence_id": "chunk:neutral",
+                                    "quote": "渠道覆盖从五十个城市扩大至八十个城市",
+                                }
+                            ],
+                            "metadata": {},
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+        }
 
 
 def _collection_db(tmp_path: Path) -> Path:
@@ -474,14 +593,123 @@ def test_optional_llm_accepts_only_strict_whitelisted_candidates(tmp_path: Path)
     assert candidate["report_period"] == "2026E"
     assert candidate["evidence"][0]["evidence_id"] == "chunk:neutral"
     assert candidate["evidence"][0]["page_number"] == 12
+    assert candidate["metadata"]["skill_name"] == private_fund_investment_agent.SKILL_NAME
+    assert (
+        candidate["metadata"]["extractor_version"]
+        == private_fund_investment_agent.EXTRACTOR_VERSION
+    )
 
     assert client.messages[0]["role"] == "system"
     assert "Return exactly one JSON object" in client.messages[0]["content"]
     assert "Every evidence_id must have an exact evidence_quote" in client.messages[0]["content"]
+    assert "Private Fund Pre-Investment Extraction" in client.messages[0]["content"]
     prompt = json.loads(client.messages[1]["content"])
+    assert prompt["output_schema"]["title"] == "PrivateFundPreInvestmentCandidateExtraction"
     whitelist = {item["evidence_id"] for item in prompt["evidence"]}
     assert "chunk:neutral" in whitelist
     assert "chunk:not-in-prompt" not in whitelist
+
+
+def test_agent_semantically_extracts_explicit_rmb_per_share_target_price() -> None:
+    source = "Value per share (Rmb, 2027E); Target Price | 2027 | 1840.7"
+    unit = extraction._EvidenceUnit(
+        evidence_id="cell:target-price",
+        evidence_type="cell",
+        document_id="doc-model",
+        document_name="model.xlsx",
+        source_text=source,
+        sheet_name="TP",
+        cell_ref="L113",
+        source_ref="TP!L113",
+        content_type="excel_cell",
+    )
+
+    candidate = extraction._validated_llm_candidate(
+        {
+            "category": "valuation_assumption",
+            "field_key": "valuation_assumption.target_price",
+            "field_name": "目标价",
+            "value_type": "number",
+            "value_numeric": 1840.7,
+            "value_text": "1840.7元/股",
+            "unit": "RMB/share",
+            "currency": "CNY",
+            "report_period": "2027E",
+            "scope": "base",
+            "confidence": 0.96,
+            "evidence_ids": ["cell:target-price"],
+            "evidence_quotes": [{"evidence_id": "cell:target-price", "quote": source}],
+            "metadata": {"semantic_role": "explicit_target_price"},
+        },
+        {unit.evidence_id: unit},
+        extraction_method="llm_agent_tool_retrieval",
+    )
+
+    assert candidate is not None
+    assert candidate["field_key"] == "valuation_assumption.target_price"
+    assert candidate["value_numeric"] == 1840.7
+    assert candidate["unit"] == "CNY/share"
+    assert candidate["currency"] == "CNY"
+    assert candidate["report_period"] == "2027E"
+
+
+def test_tool_calling_agent_checks_workbook_and_opens_cited_evidence(tmp_path: Path) -> None:
+    collection_db = _collection_db(tmp_path)
+    with sqlite3.connect(collection_db) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE excel_sheets (
+                sheet_id TEXT PRIMARY KEY,
+                doc_id TEXT NOT NULL,
+                sheet_index INTEGER,
+                sheet_name TEXT,
+                sheet_role TEXT,
+                sheet_state TEXT,
+                used_range TEXT,
+                row_count INTEGER,
+                col_count INTEGER,
+                non_empty_cell_count INTEGER,
+                formula_count INTEGER,
+                formula_density REAL,
+                summary TEXT
+            );
+            INSERT INTO excel_sheets VALUES
+                ('sheet-profit', 'doc-xlsx', 0, '利润表', 'financial_statement',
+                 'visible', 'A1:C20', 20, 3, 28, 4, 0.143, '利润与毛利率'),
+                ('sheet-forecast', 'doc-xlsx', 1, 'Forecast', 'forecast',
+                 'visible', 'A1:D12', 12, 4, 35, 8, 0.229, '收入预测');
+            """
+        )
+    client = _FakeAgentExtractionClient()
+
+    candidates = extract_investment_candidates(collection_db, "demo", llm_client=client)
+
+    agent_candidate = next(
+        item
+        for item in candidates
+        if item["metadata"].get("extraction_method") == "llm_agent_tool_retrieval"
+    )
+    assert agent_candidate["field_key"] == "investment_logic.channel_expansion"
+    assert agent_candidate["evidence"][0]["evidence_id"] == "chunk:neutral"
+    assert agent_candidate["metadata"]["agent_workbook_overview"] is True
+    assert agent_candidate["metadata"]["agent_sheets_total"] == 2
+    assert set(agent_candidate["metadata"]["agent_categories_searched"]) == {
+        "investment_logic",
+        "financial_metric",
+        "valuation_assumption",
+        "risk",
+        "invalidation_condition",
+    }
+    assert client.overview["sheets_total"] == 2
+    assert {item["sheet_name"] for item in client.overview["sheets"]} == {
+        "利润表",
+        "Forecast",
+    }
+    assert client.tool_names == {
+        "private_fund_workbook_overview",
+        "private_fund_dataset_search",
+        "private_fund_source_detail",
+    }
 
 
 def test_llm_failure_preserves_exact_deterministic_result(tmp_path: Path) -> None:
@@ -513,3 +741,41 @@ def test_invalid_path_and_dataset_id_are_rejected(tmp_path: Path) -> None:
         assert str(exc) == "dataset_id is required"
     else:
         raise AssertionError("empty dataset_id must be rejected")
+
+
+def test_extraction_summary_only_completes_after_all_five_categories() -> None:
+    partial = investment_extraction_summary(
+        [
+            {
+                "category": "valuation_assumption",
+                "status": "verified",
+                "metadata": {"extraction_method": "valuation_model_deterministic"},
+            }
+        ],
+        raw_candidate_count=17,
+    )
+
+    assert partial["status"] == "partial"
+    assert partial["recognized_category_count"] == 1
+    assert partial["raw_candidate_count"] == 17
+    assert set(partial["missing_categories"]) == {
+        "investment_logic",
+        "financial_metric",
+        "risk",
+        "invalidation_condition",
+    }
+
+    completed = investment_extraction_summary(
+        [
+            {"category": category, "status": "pending_confirmation", "metadata": {}}
+            for category in (
+                "investment_logic",
+                "financial_metric",
+                "valuation_assumption",
+                "risk",
+                "invalidation_condition",
+            )
+        ]
+    )
+    assert completed["status"] == "completed"
+    assert completed["recognized_category_count"] == 5

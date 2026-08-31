@@ -7,6 +7,7 @@ import {
   runPrivateFundPipeline,
   uploadPrivateFundFiles,
 } from "@/lib/privateFundApi";
+import { extractPrivateFundInvestmentCandidates } from "@/lib/privateFundInvestmentApi";
 import type {
   PrivateFundUploadDialogProps,
   PrivateFundUploadStage,
@@ -23,6 +24,16 @@ const SUPPORTED_UPLOAD_SUFFIXES = new Set([
   "markdown",
   "txt",
 ]);
+
+const ACTIVE_PIPELINE_STATUSES = new Set(["queued", "running", "indexing", "extracting"]);
+
+function automaticExtractionStatus(result: unknown): string {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return "";
+  const extraction = (result as Record<string, unknown>).preinvestment_extraction;
+  if (!extraction || typeof extraction !== "object" || Array.isArray(extraction)) return "";
+  const status = (extraction as Record<string, unknown>).status;
+  return typeof status === "string" ? status : "";
+}
 
 export function usePrivateFundDocumentUpload(datasetId: string | null | undefined) {
   const { t } = useTranslation();
@@ -41,27 +52,45 @@ export function usePrivateFundDocumentUpload(datasetId: string | null | undefine
       // New servers enqueue automatically with the upload.  The fallback keeps
       // compatibility with older deployments during rolling upgrades.
       let job = uploaded.job ?? (await runPrivateFundPipeline(datasetId));
-      while (["queued", "running", "indexing"].includes(job.status)) {
+      while (ACTIVE_PIPELINE_STATUSES.has(job.status)) {
         setStage(job.status === "queued" ? "queued" : "running");
         setMessage(job.message || t("sourceLibrary.pipelineRunning"));
         job = await getPrivateFundPipelineJob(job.jobId);
-        if (["queued", "running", "indexing"].includes(job.status)) {
+        if (ACTIVE_PIPELINE_STATUSES.has(job.status)) {
           await new Promise((resolve) => window.setTimeout(resolve, 1500));
         }
       }
-      if (job.status !== "completed") {
+      const completedWithWarnings = job.status === "completed_with_warnings";
+      if (job.status !== "completed" && !completedWithWarnings) {
         throw new Error(
           job.message || t("sourceLibrary.pipelineIncomplete", { status: job.status }),
         );
       }
-      return { count: files.length, skipped };
+      const extractionStatus = automaticExtractionStatus(job.result);
+      let agentGeneratedFields = ["completed", "partial"].includes(extractionStatus);
+      if (!extractionStatus) {
+        // Compatibility fallback for older servers that finish at indexing.
+        setStage("running");
+        setMessage(t("sourceLibrary.investmentAgentRunning"));
+        try {
+          const extraction = await extractPrivateFundInvestmentCandidates(datasetId);
+          agentGeneratedFields = extraction.candidates.length > 0;
+        } catch {
+          agentGeneratedFields = false;
+        }
+      }
+      return { count: files.length, skipped, completedWithWarnings, agentGeneratedFields };
     },
-    onSuccess: ({ count, skipped }) => {
-      setStage("completed");
+    onSuccess: ({ count, skipped, completedWithWarnings, agentGeneratedFields }) => {
+      setStage(completedWithWarnings ? "completed_with_warnings" : "completed");
       setMessage(
-        skipped > 0
-          ? t("sourceLibrary.uploadCompleteSkipped", { count, skipped })
-          : t("sourceLibrary.uploadComplete", { count }),
+        completedWithWarnings
+          ? t("sourceLibrary.uploadCompleteWithWarnings", { count })
+          : agentGeneratedFields
+            ? t("sourceLibrary.uploadCompleteWithAgent", { count })
+            : skipped > 0
+              ? t("sourceLibrary.uploadCompleteSkipped", { count, skipped })
+              : t("sourceLibrary.uploadComplete", { count }),
       );
       void queryClient.invalidateQueries({ queryKey: ["private-fund-project", datasetId] });
       void queryClient.invalidateQueries({ queryKey: ["private-fund-projects"] });
@@ -69,6 +98,9 @@ export function usePrivateFundDocumentUpload(datasetId: string | null | undefine
       void queryClient.invalidateQueries({ queryKey: ["private-fund-workflow", datasetId] });
       void queryClient.invalidateQueries({
         queryKey: ["private-fund-source-folders", datasetId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["private-fund-investment-tracking", datasetId],
       });
     },
     onError: (error) => {
@@ -108,7 +140,7 @@ export function usePrivateFundDocumentUpload(datasetId: string | null | undefine
 
   const onOpenChange = useCallback(
     (next: boolean) => {
-      if (!next && ["idle", "completed"].includes(stage)) {
+      if (!next && ["idle", "completed", "completed_with_warnings", "failed"].includes(stage)) {
         setOpen(false);
         setStage("idle");
         setFileNames([]);

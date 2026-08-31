@@ -1,4 +1,4 @@
-import { Check, Database, FileUp, Loader2, UploadCloud } from "lucide-react";
+import { AlertTriangle, Check, Database, FileUp, Loader2, UploadCloud } from "lucide-react";
 import { type ChangeEvent, type DragEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -19,6 +19,7 @@ export type PrivateFundUploadStage =
   | "queued"
   | "running"
   | "completed"
+  | "completed_with_warnings"
   | "failed";
 
 export type PrivateFundUploadDialogProps = {
@@ -43,8 +44,9 @@ export function PrivateFundUploadDialog({
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragActive, setDragActive] = useState(false);
-  const locked = !["idle", "completed"].includes(stage);
   const processing = ["uploading", "queued", "running"].includes(stage);
+  const locked = processing;
+  const completed = ["completed", "completed_with_warnings"].includes(stage);
 
   const submitFiles = (files: File[]) => {
     if (files.length > 0 && !processing) onSelectFiles(files);
@@ -159,13 +161,17 @@ export function PrivateFundUploadDialog({
                   "flex size-9 shrink-0 items-center justify-center rounded-full",
                   stage === "completed"
                     ? "bg-[var(--pf-success-soft)] text-[var(--pf-success-ink)]"
-                    : stage === "failed"
-                      ? "bg-[var(--pf-danger-soft)] text-[var(--pf-danger-ink)]"
-                      : "bg-[var(--pf-accent-soft)] text-[var(--pf-accent-ink)]",
+                    : stage === "completed_with_warnings"
+                      ? "bg-[var(--pf-warning-soft)] text-[var(--pf-warning-ink)]"
+                      : stage === "failed"
+                        ? "bg-[var(--pf-danger-soft)] text-[var(--pf-danger-ink)]"
+                        : "bg-[var(--pf-accent-soft)] text-[var(--pf-accent-ink)]",
                 )}
               >
                 {stage === "completed" ? (
                   <Check className="size-4" />
+                ) : stage === "completed_with_warnings" ? (
+                  <AlertTriangle className="size-4" />
                 ) : stage === "failed" ? (
                   <Database className="size-4" />
                 ) : (
@@ -182,14 +188,23 @@ export function PrivateFundUploadDialog({
                         ? t("privateFund.indexing", "Parsing and indexing")
                         : stage === "completed"
                           ? t("privateFund.indexComplete", "Indexing complete")
-                          : t("privateFund.indexFailed", "Indexing failed. Try again.")}
+                          : stage === "completed_with_warnings"
+                            ? t(
+                                "privateFund.indexCompleteWithWarnings",
+                                "Indexing complete with warnings",
+                              )
+                            : t("privateFund.indexFailed", "Indexing failed. Try again.")}
                 </p>
                 <p className="mt-1 text-xs leading-5 text-[var(--pf-ink-secondary)]">
                   {message ||
-                    (stage === "completed"
+                    (completed
                       ? t(
-                          "privateFund.sourcesReady",
-                          "These sources are ready for Agent retrieval and citations.",
+                          stage === "completed_with_warnings"
+                            ? "privateFund.sourcesReadyWithWarnings"
+                            : "privateFund.sourcesReady",
+                          stage === "completed_with_warnings"
+                            ? "Indexed sources are ready; sources with warnings need attention."
+                            : "These sources are ready for Agent retrieval and citations.",
                         )
                       : t(
                           "privateFund.keepDialogOpen",
@@ -214,11 +229,11 @@ export function PrivateFundUploadDialog({
           <Button
             disabled={locked}
             onClick={() => onOpenChange(false)}
-            variant={stage === "completed" ? "default" : "secondary"}
+            variant={completed ? "default" : "secondary"}
           >
             {locked
               ? t("privateFund.closeAfterIndex", "Available after indexing")
-              : stage === "completed"
+              : completed
                 ? t("privateFund.doneAndClose", "Done")
                 : t("common.cancel")}
           </Button>

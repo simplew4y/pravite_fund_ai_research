@@ -38,6 +38,7 @@ import { currentAppLocale } from "@/lib/localeFormat";
 import { cn } from "@/lib/utils";
 import { InvestmentEvidenceSummary } from "./InvestmentEvidenceSummary";
 import { InvestmentDailyTrackingPanel } from "./InvestmentDailyTrackingPanel";
+import { InvestmentMetricLinkageOverview } from "./InvestmentMetricLinkageOverview";
 import {
   investmentFieldDisplayName,
   investmentScopeDisplayName,
@@ -1052,6 +1053,8 @@ export function InvestmentPostTrackingPanel({
           ))}
         </div>
       </header>
+
+      <InvestmentMetricLinkageOverview datasetId={datasetId} />
 
       <div
         aria-labelledby={`investment-post-${activeView}-tab`}

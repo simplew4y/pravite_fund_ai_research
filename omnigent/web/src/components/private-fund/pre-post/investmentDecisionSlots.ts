@@ -49,5 +49,28 @@ export function buildInvestmentDecisionSlots(
     // instead of applying a second, weaker ranking in the browser.
     if (!selected.has(key)) selected.set(key, candidate);
   }
-  return INVESTMENT_DECISION_SLOT_KEYS.map((key) => ({ key, candidate: selected.get(key) }));
+  return INVESTMENT_DECISION_SLOT_KEYS.map((key) => ({
+    key,
+    candidate: selected.get(key),
+  })).sort((left, right) => {
+    const displayRank = (slot: InvestmentDecisionSlot): number => {
+      if (!slot.candidate) return 3;
+      if (slot.candidate.status === "verified") return 0;
+      return 1;
+    };
+    const rankDifference = displayRank(left) - displayRank(right);
+    if (rankDifference !== 0) return rankDifference;
+
+    // A confirmed valuation or target price is the most actionable pre-investment
+    // conclusion, so surface it before other confirmed fields.
+    if (left.candidate?.status === "verified" && right.candidate?.status === "verified") {
+      if (left.key === "valuation_assumption" && right.key !== "valuation_assumption") return -1;
+      if (right.key === "valuation_assumption" && left.key !== "valuation_assumption") return 1;
+    }
+
+    return (
+      INVESTMENT_DECISION_SLOT_KEYS.indexOf(left.key) -
+      INVESTMENT_DECISION_SLOT_KEYS.indexOf(right.key)
+    );
+  });
 }

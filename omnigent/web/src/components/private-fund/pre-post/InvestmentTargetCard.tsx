@@ -25,6 +25,7 @@ export function InvestmentTargetCard({
   const [market, setMarket] = useState(target?.market ?? "");
   const [exchange, setExchange] = useState(target?.exchange ?? "");
   const [currency, setCurrency] = useState(target?.currency ?? "CNY");
+  const automaticallyResolved = target?.metadata.identity_auto_created === true;
 
   useEffect(() => {
     setSecurityName(target?.securityName ?? "");
@@ -58,7 +59,14 @@ export function InvestmentTargetCard({
     <section className="rounded-xl border border-[var(--pf-line)] bg-[var(--pf-panel-raised)] shadow-[var(--pf-shadow)]">
       <header className="flex items-start justify-between gap-3 border-b border-[var(--pf-line)] px-4 py-3">
         <div>
-          <p className="pf-section-label">{t("prePost.target.eyebrow")}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="pf-section-label">{t("prePost.target.eyebrow")}</p>
+            {automaticallyResolved ? (
+              <span className="rounded-md bg-[var(--pf-success-soft)] px-2 py-0.5 text-[9px] font-semibold text-[var(--pf-success-ink)]">
+                {t("prePost.target.autoResolved")}
+              </span>
+            ) : null}
+          </div>
           <h2 className="mt-1 text-sm font-semibold text-[var(--pf-ink)]">
             {t("prePost.target.title")}
           </h2>

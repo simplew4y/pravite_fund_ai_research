@@ -221,7 +221,7 @@ export const zhCN = {
     sendToBackground: "转到后台",
     duplicate: "项目中已有相同文件",
     indexed: "已完成索引",
-    completedWithWarnings: "已归类，索引有提示",
+    completedWithWarnings: "已归类，部分资料索引有提示",
     confirmProject: "需要确认项目",
     failed: "处理失败",
     detectedCompany: "识别公司",
@@ -239,7 +239,7 @@ export const zhCN = {
     reconnecting: "后台处理仍在继续，正在重新连接进度…",
     processingInBackground: "资料已交给后台处理，可以关闭窗口或继续使用其他功能。",
     reviewComplete: "少量未能可靠识别的资料需要人工确认。",
-    allComplete: "全部资料已自动建项目、归类并完成索引。",
+    allComplete: "全部资料已自动建项目、归类、索引并完成投前解析。",
     processFinished: "后台处理已结束，请检查有提示的文件。",
     uploadComplete: "上传已完成，资料已转入后台自动识别和建项目。",
     uploadFailed: "全局资料上传失败",
@@ -459,9 +459,15 @@ export const zhCN = {
     selectProjectFirst: "请先选择研究项目",
     uploadQueued: "文档已上传，正在等待索引任务启动。请保持窗口打开。",
     pipelineRunning: "正在解析文档、提取内容并建立检索索引。",
+    investmentAgentRunning: "索引已完成，投前 Agent 正在提取待确认字段。",
     pipelineIncomplete: "索引任务未完成：{{status}}",
     uploadComplete: "{{count}} 份资料已完成解析和索引。",
+    uploadCompleteWithAgent: "{{count}} 份资料已完成解析，投前 Agent 已生成待确认字段。",
     uploadCompleteSkipped: "{{count}} 份资料已完成解析和索引；忽略了 {{skipped}} 个不支持的文件。",
+    uploadCompleteWithWarnings:
+      "索引任务已完成，但部分资料需要 OCR 或人工复核；其余资料已可用于检索。",
+    investmentAgentDeferred:
+      "{{count}} 份资料已完成索引；投前字段自动提取暂未完成，可在投前页面点击“解析现有资料”重试。",
     uploadFailed: "资料上传或索引构建失败",
     unsupportedFiles: "未发现支持的文档；可上传 PDF、Excel、Word、PPT、CSV、Markdown 或文本文件",
     uploadingProject: "正在将文档上传到当前研究项目。请保持窗口打开。",
@@ -542,8 +548,10 @@ export const zhCN = {
     indexQueued: "索引任务已排队",
     indexing: "正在解析并建立索引",
     indexComplete: "索引已完成",
+    indexCompleteWithWarnings: "索引已完成，但有资料需要处理",
     indexFailed: "索引失败，请重试",
     sourcesReady: "这些资料已可用于检索与引用。",
+    sourcesReadyWithWarnings: "已成功索引的资料可以正常使用；请处理标有警告的资料。",
     keepDialogOpen: "请保持窗口打开，处理完成后操作会自动解锁。",
     closeAfterIndex: "索引完成后可关闭",
     doneAndClose: "完成",
@@ -647,6 +655,7 @@ export const zhCN = {
       currency: "币种",
       currencyPlaceholder: "例如：CNY、HKD、USD",
       saving: "保存中",
+      autoResolved: "已从项目资料自动识别",
     },
     extract: {
       parse: "解析现有资料",
@@ -654,6 +663,7 @@ export const zhCN = {
       parsing: "解析中",
       failed: "资料解析失败",
       complete: "解析完成，共生成 {{count}} 个候选字段",
+      partial: "本次只识别出 {{count}}/{{total}} 类字段，结果未完整；可补充资料后重新解析。",
       decisionComplete: "已从 {{rawCount}} 项原始结果中筛选出 {{count}} 项核心判断",
     },
     summary: {
@@ -670,7 +680,7 @@ export const zhCN = {
       loading: "正在读取候选字段",
       emptyTitle: "尚未生成候选字段",
       emptyDescription: "上传资料后，解析现有资料即可提取投资逻辑、财务指标、估值假设和风险点。",
-      saveTargetFirst: "请先保存股票名称和代码，再解析已上传的资料。",
+      saveTargetFirst: "系统未能从项目和资料中完整识别标的，请确认股票名称和代码后继续。",
       selectedCount: "已选择 {{count}} 项",
       recognized: "已识别字段",
       awaitingRecognition: "待识别",
@@ -681,6 +691,7 @@ export const zhCN = {
         "候选结果不会覆盖已确认基准；如需更新，可在下方基于当前版本调整并创建新版本。",
       includeInBaseline: "将 {{name}} 纳入投前基准",
       confidence: "置信度 {{value}}%",
+      staleValuationModel: "估值模型日期为 {{date}}，可能已过期，请更新模型后再用于投资判断。",
       invalidNumber: "请输入有效数字",
       fieldName: "字段名称",
       value: "字段值",
@@ -796,6 +807,52 @@ export const zhCN = {
       },
       eventsDescription:
         "以投前基准 V{{version}} 为参照，处理财报、公告和估值模型更新，保留原文证据、指标偏差与人工判断。",
+      linkage: {
+        title: "投前指标联动",
+        description:
+          "投前数值基准自动连接每日行情、定期报告、估值模型和公告事件；最新值与偏差随对应数据源更新。",
+        summary: "已联动 {{linked}} / {{total}} · {{alerts}} 项预警",
+        priorityPreview: "默认展示研究优先 {{count}} 项",
+        expand: "展开全部 {{count}} 项",
+        collapse: "收起至前 {{count}} 项",
+        metric: "跟踪指标",
+        baseline: "投前基准",
+        latest: "投后最新值",
+        deviation: "偏差",
+        status: "状态",
+        awaiting: "待新资料",
+        sourcePending: "来源待更新",
+        ruleActive: "已启用预警规则",
+        loading: "正在读取投前投后指标联动",
+        failed: "读取指标联动失败",
+        empty: "当前投前基准中没有可联动的数值指标。",
+        groups: {
+          valuation: "估值与目标价",
+          operating: "经营与财务指标",
+          risk: "风险与失效条件",
+          thesis: "投资逻辑量化指标",
+          other: "其他指标",
+        },
+        cadence: {
+          daily: "每日行情更新",
+          report: "财报更新",
+          valuation_model: "估值模型更新",
+          event: "公告与事件更新",
+          milestone: "里程碑更新",
+        },
+        statuses: {
+          awaiting_update: "待更新",
+          reached: "已达到",
+          exceeded: "已超过",
+          within_range: "区间内",
+          above_reference: "高于参考值",
+          below_reference: "低于参考值",
+          below_target: "未达目标",
+          normal: "正常",
+          breached: "已触发",
+          changed: "有变化",
+        },
+      },
       daily: {
         title: "每日行情与持仓追踪",
         description:
@@ -1436,7 +1493,7 @@ export const enUS = {
     sendToBackground: "Continue in background",
     duplicate: "The same file already exists in the project",
     indexed: "Indexing complete",
-    completedWithWarnings: "Organized with indexing warnings",
+    completedWithWarnings: "Organized with source indexing warnings",
     confirmProject: "Project confirmation required",
     failed: "Processing failed",
     detectedCompany: "Detected company",
@@ -1458,7 +1515,8 @@ export const enUS = {
       "Sources are being processed in the background. You can close this window or continue working.",
     reviewComplete:
       "A small number of sources could not be identified reliably and need confirmation.",
-    allComplete: "All sources were assigned to projects, organized, and indexed.",
+    allComplete:
+      "All sources were assigned to projects, organized, indexed, and parsed for pre-investment review.",
     processFinished: "Background processing finished. Review files with warnings.",
     uploadComplete:
       "Upload complete. Sources were sent for company identification and project creation.",
@@ -1681,10 +1739,18 @@ export const enUS = {
     selectProjectFirst: "Select a research project first",
     uploadQueued: "Documents uploaded. Waiting for indexing to start. Keep this window open.",
     pipelineRunning: "Parsing documents, extracting content, and building the search index.",
+    investmentAgentRunning:
+      "Indexing is complete. The pre-investment Agent is extracting fields for review.",
     pipelineIncomplete: "Indexing did not complete: {{status}}",
     uploadComplete: "Parsed and indexed {{count}} sources.",
+    uploadCompleteWithAgent:
+      "Parsed {{count}} sources. The pre-investment Agent generated fields for review.",
     uploadCompleteSkipped:
       "Parsed and indexed {{count}} sources; skipped {{skipped}} unsupported files.",
+    uploadCompleteWithWarnings:
+      "Indexing completed, but some sources need OCR or manual review. Other sources are ready for retrieval.",
+    investmentAgentDeferred:
+      "Indexed {{count}} sources, but automatic pre-investment extraction did not finish. Retry from the pre-investment workbench.",
     uploadFailed: "Source upload or indexing failed",
     unsupportedFiles:
       "No supported documents found. Upload PDF, Excel, Word, PPT, CSV, Markdown, or text files.",
@@ -1770,8 +1836,11 @@ export const enUS = {
     indexQueued: "Indexing queued",
     indexing: "Parsing and indexing",
     indexComplete: "Indexing complete",
+    indexCompleteWithWarnings: "Indexing complete with source warnings",
     indexFailed: "Indexing failed. Try again.",
     sourcesReady: "These sources are ready for retrieval and citations.",
+    sourcesReadyWithWarnings:
+      "Successfully indexed sources are ready to use. Review the sources marked with warnings.",
     keepDialogOpen: "Keep this dialog open. It will unlock when processing finishes.",
     closeAfterIndex: "Available after indexing",
     doneAndClose: "Done",
@@ -1880,6 +1949,7 @@ export const enUS = {
       currency: "Currency",
       currencyPlaceholder: "For example: CNY, HKD, USD",
       saving: "Saving",
+      autoResolved: "Identified from project sources",
     },
     extract: {
       parse: "Parse existing sources",
@@ -1887,6 +1957,8 @@ export const enUS = {
       parsing: "Parsing",
       failed: "Could not parse the sources",
       complete: "Parsing complete: {{count}} candidate fields generated",
+      partial:
+        "Only {{count}}/{{total}} field categories were recognized. Add more evidence and parse again.",
       decisionComplete:
         "Filtered {{rawCount}} raw results into {{count}} core investment decisions",
     },
@@ -1906,7 +1978,8 @@ export const enUS = {
       emptyTitle: "No candidate fields yet",
       emptyDescription:
         "After uploading sources, parse them to extract investment theses, financial metrics, valuation assumptions, and risks.",
-      saveTargetFirst: "Save the security name and code before parsing uploaded sources.",
+      saveTargetFirst:
+        "The security identity could not be fully identified from the project sources. Confirm its name and code to continue.",
       selectedCount: "{{count}} selected",
       recognized: "fields recognized",
       awaitingRecognition: "Not recognized",
@@ -1918,6 +1991,8 @@ export const enUS = {
         "Candidate changes cannot overwrite a confirmed baseline. To update it, revise the current version below and publish a new version.",
       includeInBaseline: "Include {{name}} in the pre-investment baseline",
       confidence: "{{value}}% confidence",
+      staleValuationModel:
+        "This valuation model is dated {{date}} and may be stale. Update it before relying on the investment conclusion.",
       invalidNumber: "Enter a valid number",
       fieldName: "Field name",
       value: "Value",
@@ -2040,6 +2115,52 @@ export const enUS = {
       },
       eventsDescription:
         "Use baseline V{{version}} to process reports, announcements, and valuation updates while preserving evidence, deviations, and human judgments.",
+      linkage: {
+        title: "Baseline metric linkage",
+        description:
+          "Numeric baseline metrics connect to daily market data, periodic reports, valuation models, and announcement events. Latest values and deviations update with each source.",
+        summary: "{{linked}} / {{total}} linked · {{alerts}} alerts",
+        priorityPreview: "Showing {{count}} research-priority metrics",
+        expand: "Show all {{count}} metrics",
+        collapse: "Show first {{count}} metrics",
+        metric: "Tracked metric",
+        baseline: "Baseline",
+        latest: "Latest post-investment value",
+        deviation: "Deviation",
+        status: "Status",
+        awaiting: "Awaiting new source",
+        sourcePending: "Source pending",
+        ruleActive: "Alert rule active",
+        loading: "Loading metric linkage",
+        failed: "Could not load metric linkage",
+        empty: "The current baseline has no numeric metrics available for linkage.",
+        groups: {
+          valuation: "Valuation and price targets",
+          operating: "Operating and financial metrics",
+          risk: "Risks and invalidation conditions",
+          thesis: "Quantified investment thesis",
+          other: "Other metrics",
+        },
+        cadence: {
+          daily: "Updated from daily market data",
+          report: "Updated from financial reports",
+          valuation_model: "Updated from valuation models",
+          event: "Updated from announcements and events",
+          milestone: "Updated at milestones",
+        },
+        statuses: {
+          awaiting_update: "Awaiting update",
+          reached: "Reached",
+          exceeded: "Exceeded",
+          within_range: "Within range",
+          above_reference: "Above reference",
+          below_reference: "Below reference",
+          below_target: "Below target",
+          normal: "Normal",
+          breached: "Triggered",
+          changed: "Changed",
+        },
+      },
       daily: {
         title: "Daily market and position tracking",
         description:

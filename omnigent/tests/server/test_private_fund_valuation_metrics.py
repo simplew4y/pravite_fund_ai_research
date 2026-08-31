@@ -13,6 +13,45 @@ from omnigent.server import private_fund_valuation_metrics as metrics
 from omnigent.server import private_fund_valuation_tracking as tracking
 
 
+def test_reads_valuation_date_from_labeled_workbook_cell() -> None:
+    with sqlite3.connect(":memory:") as conn:
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE valuation_model_versions (
+                model_version_id TEXT PRIMARY KEY,
+                doc_id TEXT NOT NULL
+            );
+            CREATE TABLE excel_cells (
+                cell_id TEXT PRIMARY KEY,
+                doc_id TEXT NOT NULL,
+                sheet_name TEXT NOT NULL,
+                cell_ref TEXT NOT NULL,
+                display_value TEXT,
+                raw_value TEXT,
+                row_label TEXT,
+                col_label TEXT
+            );
+            INSERT INTO valuation_model_versions VALUES ('version-1', 'doc-model');
+            INSERT INTO excel_cells VALUES (
+                'date-cell', 'doc-model', 'DCF', 'E3',
+                '2022-10-26T00:00:00', '2022-10-26T00:00:00',
+                'Valuation Date', ''
+            );
+            """
+        )
+
+        result = metrics._model_valuation_date_from_cells(conn, "version-1")
+
+    assert result == {
+        "value": "2022-10-26",
+        "source": "DCF!E3",
+        "evidence_id": "cell:date-cell",
+        "evidence_ids": ["cell:date-cell"],
+        "source_cells": ["DCF!E3"],
+    }
+
+
 class _FakeProvider:
     name = "verified-test-api"
 
@@ -447,9 +486,7 @@ def test_extracts_exactly_five_metrics_and_compares_to_api_values(tmp_path: Path
     )
     timeline = payload["metric_timeline"]
     assert timeline["default_period"] == "2025Q2"
-    selected_period = next(
-        item for item in timeline["periods"] if item["period"] == "2025Q2"
-    )
+    selected_period = next(item for item in timeline["periods"] if item["period"] == "2025Q2")
     assert selected_period["compared_count"] == 3
     assert {
         item["metric_key"] for item in selected_period["comparisons"]
@@ -462,7 +499,6 @@ def test_extracts_exactly_five_metrics_and_compares_to_api_values(tmp_path: Path
         "单季营收增速环比",
     }
     assert all(alert["alert_type"] == "model_actual_gap" for alert in alerts)
-
 
 
 def test_market_refresh_preserves_model_values_when_actual_period_is_newer(
@@ -621,6 +657,15 @@ def test_hk_ticker_accepts_short_code_and_pads_provider_symbol() -> None:
     assert identity.canonical_ticker == "700.HK"
     assert identity.provider_symbol == "00700"
     assert identity.market == "hk"
+
+
+def test_shanghai_yahoo_suffix_is_canonicalized_for_market_providers() -> None:
+    identity = metrics._security_identity("688256.SS")
+
+    assert identity.canonical_ticker == "688256.SH"
+    assert identity.provider_symbol == "688256"
+    assert identity.exchange == "SH"
+    assert identity.market == "a_share"
 
 
 def test_free_combo_is_the_free_default_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -824,9 +869,7 @@ def test_ifind_does_not_refresh_again_when_retried_token_is_rejected() -> None:
             end_date=date(2026, 7, 20),
         )
 
-    assert [call["url"].rsplit("/", 1)[-1] for call in client.calls].count(
-        "get_access_token"
-    ) == 1
+    assert [call["url"].rsplit("/", 1)[-1] for call in client.calls].count("get_access_token") == 1
 
 
 def test_hybrid_daily_prices_try_ifind_first_and_keep_fallback_diagnostics() -> None:
@@ -988,6 +1031,38 @@ def test_target_price_is_compared_with_valuation_and_latest_closes(tmp_path: Pat
     _create_database(database)
     with sqlite3.connect(database) as conn:
         conn.row_factory = sqlite3.Row
+        now = "2026-07-20T00:00:00+00:00"
+        for scenario, value, cell_ref in (("bull", 150.0, "D18"), ("bear", 75.0, "D22")):
+            node_id = f"target-{scenario}"
+            conn.execute(
+                """
+                INSERT INTO valuation_model_nodes
+                    (node_id, series_id, canonical_key, node_kind, metric_key, display_name,
+                     scope, period, scenario, first_seen_at, updated_at)
+                VALUES (?, 'series-1', ?, 'output', 'target_price', 'Target Price',
+                        'company', '12M', ?, ?, ?)
+                """,
+                (node_id, f"output|target-price|12m|{scenario}", scenario, now, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO valuation_model_node_values
+                    (node_value_id, model_version_id, node_id, value_numeric, value_text,
+                     unit, formula, formula_fingerprint, sheet_name, cell_ref, evidence_id,
+                     quality_status, confidence, metadata_json, created_at)
+                VALUES (?, 'version-1', ?, ?, ?, 'CNY/share', '', '', 'DCF', ?, ?,
+                        'candidate_complete', 0.99, '{}', ?)
+                """,
+                (
+                    f"value-{scenario}",
+                    node_id,
+                    value,
+                    str(value),
+                    cell_ref,
+                    f"fact:{scenario}",
+                    now,
+                ),
+            )
         result = metrics.refresh_metric_comparison(
             conn,
             dataset_id="demo",
@@ -1016,7 +1091,142 @@ def test_target_price_is_compared_with_valuation_and_latest_closes(tmp_path: Pat
     assert price["implied_upside"] == pytest.approx(120.0 / 82.0 - 1.0)
     assert price["latest_upside"] == pytest.approx(0.20)
     assert price["target_source"] == "DCF!D20"
+    scenarios = price["metadata"]["target_scenarios"]
+    assert scenarios[0]["scenario"] == "base"
+    assert {item["scenario"] for item in scenarios} == {"base", "upside", "downside"}
+    assert {item["scenario"]: item["latest_upside"] for item in scenarios} == pytest.approx(
+        {"base": 0.2, "upside": 0.5, "downside": -0.25}
+    )
+    assert price["metadata"]["upside_to_downside"] == pytest.approx(2.0)
     assert cached_bars == 3
+
+
+def test_dcf_wacc_sensitivity_derives_auditable_price_scenarios(tmp_path: Path) -> None:
+    database = tmp_path / "collection.sqlite3"
+    _create_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.row_factory = sqlite3.Row
+        now = "2026-07-20T00:00:00+00:00"
+        conn.execute(
+            """
+            INSERT INTO valuation_model_nodes
+                (node_id, series_id, canonical_key, node_kind, metric_key, display_name,
+                 scope, period, scenario, first_seen_at, updated_at)
+            VALUES ('wacc-node', 'series-1', 'assumption|wacc|current|base', 'assumption',
+                    'wacc', 'WACC', 'company', 'Current', 'base', ?, ?)
+            """,
+            (now, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO valuation_model_node_values
+                (node_value_id, model_version_id, node_id, value_numeric, value_text,
+                 unit, formula, formula_fingerprint, sheet_name, cell_ref, evidence_id,
+                 quality_status, confidence, metadata_json, created_at)
+            VALUES ('wacc-value', 'version-1', 'wacc-node', 0.08, '8.0%', '%', '', '',
+                    'DCF', 'E14', 'cell:wacc', 'candidate_complete', 0.99, '{}', ?)
+            """,
+            (now,),
+        )
+        cells = [
+            ("rate-header", "H21", "Rate", None),
+            ("value-header", "N21", "Per share", None),
+            ("rate-upside", "H22", "6.5%", 0.065),
+            ("value-upside", "N22", "150.0", 150.0),
+            ("rate-base", "H23", "8.0%", 0.08),
+            ("value-base", "N23", "120.0", 120.0),
+            ("rate-downside", "H24", "9.5%", 0.095),
+            ("value-downside", "N24", "75.0", 75.0),
+            ("bvps-label", "A183", "Book Value per share", None),
+            ("bvps-period", "T29", "2026E", None),
+            ("bvps-value", "T183", "30.0", 30.0),
+        ]
+        conn.executemany(
+            """
+            INSERT INTO excel_cells
+                (cell_id, doc_id, sheet_name, cell_ref, display_value, raw_value,
+                 numeric_value, row_label, col_label, number_format)
+            VALUES (?, 'model-v1', 'DCF', ?, ?, '', ?, '', '', '')
+            """,
+            cells,
+        )
+
+        result = metrics.refresh_metric_comparison(
+            conn,
+            dataset_id="demo",
+            series=dict(conn.execute("SELECT * FROM valuation_model_series").fetchone()),
+            version=dict(conn.execute("SELECT * FROM valuation_model_versions").fetchone()),
+            provider=_FakePriceProvider(_actual_values()),
+        )
+        conn.commit()
+
+    price = result["price_comparison"]
+    assert price["target_price"] == pytest.approx(120.0)
+    assert price["target_source"] == "DCF!N23"
+    assert price["metadata"]["target_scenario_method"] == "dcf_wacc_sensitivity"
+    assert price["metadata"]["target_price_evidence_nodes"][0]["source"] == "DCF!D20"
+    scenarios = price["metadata"]["target_scenarios"]
+    assert {item["scenario"]: item["value"] for item in scenarios} == pytest.approx(
+        {"base": 120.0, "upside": 150.0, "downside": 75.0}
+    )
+    assert {item["scenario"]: item["assumption_value"] for item in scenarios} == pytest.approx(
+        {"base": 0.08, "upside": 0.065, "downside": 0.095}
+    )
+    assert all(item["derivation_label"] == "敏感性派生" for item in scenarios)
+    assert price["metadata"]["bvps"] == {
+        "value": 30.0,
+        "unit": "CNY/share",
+        "period": "2026E",
+        "source": "DCF!T183",
+        "source_cells": ["DCF!A183", "DCF!T29", "DCF!T183"],
+        "evidence_id": "cell:bvps-value",
+        "evidence_ids": ["cell:bvps-label", "cell:bvps-period", "cell:bvps-value"],
+    }
+    assert {item["scenario"]: item["pbv_implied"] for item in scenarios} == pytest.approx(
+        {"base": 4.0, "upside": 5.0, "downside": 2.5}
+    )
+    assert scenarios[1]["source_cells"] == ["DCF!H22", "DCF!N22"]
+    assert scenarios[1]["evidence_ids"] == ["cell:rate-upside", "cell:value-upside"]
+    assert price["metadata"]["upside_to_downside"] == pytest.approx(2.0)
+
+
+def test_single_verified_target_degrades_to_base_without_inventing_scenarios(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "collection.sqlite3"
+    _create_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.row_factory = sqlite3.Row
+        now = "2026-07-20T00:00:00+00:00"
+        conn.execute(
+            """
+            INSERT INTO valuation_model_nodes
+                (node_id, series_id, canonical_key, node_kind, metric_key, display_name,
+                 scope, period, scenario, first_seen_at, updated_at)
+            VALUES ('false-percent-target', 'series-1', 'output|false-target', 'output',
+                    'target_price', 'Target Price', 'company', 'Current', 'bull', ?, ?)
+            """,
+            (now, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO valuation_model_node_values
+                (node_value_id, model_version_id, node_id, value_numeric, value_text,
+                 unit, formula, formula_fingerprint, sheet_name, cell_ref, evidence_id,
+                 quality_status, confidence, metadata_json, created_at)
+            VALUES ('false-percent-value', 'version-1', 'false-percent-target', 0.53,
+                    '53%', '%', '', '', 'Control panel', 'H18', 'cell:false-percent',
+                    'candidate_complete', 0.99, '{}', ?)
+            """,
+            (now,),
+        )
+        analysis = metrics._target_price_analysis(conn, "version-1")
+
+    assert analysis["method"] == "single_target_base"
+    assert len(analysis["evidence_nodes"]) == 1
+    assert len(analysis["scenarios"]) == 1
+    assert analysis["scenarios"][0]["scenario"] == "base"
+    assert analysis["scenarios"][0]["value"] == pytest.approx(120.0)
 
 
 def test_agent_skill_formats_metrics_and_overrides_valuation_date(tmp_path: Path) -> None:
@@ -1207,7 +1417,6 @@ class _WaterfallSource:
         }
 
 
-
 class _FakeTencentClient:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
@@ -1242,7 +1451,6 @@ class _FakeTencentClient:
         )
 
 
-
 def test_public_market_http_proxy_requires_explicit_opt_in(monkeypatch) -> None:
     monkeypatch.setenv("HTTPS_PROXY", "http://unreachable.invalid:7897")
     monkeypatch.delenv("PRIVATE_FUND_MARKET_TRUST_ENV_PROXY", raising=False)
@@ -1250,6 +1458,7 @@ def test_public_market_http_proxy_requires_explicit_opt_in(monkeypatch) -> None:
 
     monkeypatch.setenv("PRIVATE_FUND_MARKET_TRUST_ENV_PROXY", "1")
     assert metrics._market_data_trust_env_proxy() is True
+
 
 def test_tencent_hk_provider_returns_turnover_when_akshare_upstream_is_unavailable() -> None:
     client = _FakeTencentClient()
@@ -1265,6 +1474,7 @@ def test_tencent_hk_provider_returns_turnover_when_akshare_upstream_is_unavailab
     assert client.calls[0]["params"]["param"] == "hk00700,day,,,140,"
     assert client.calls[0]["timeout"] == 10.0
 
+
 def test_eastmoney_financial_provider_normalizes_quarterly_metrics() -> None:
     client = _FakeEastmoneyClient()
     provider = metrics.EastmoneyFinancialMarketDataProvider(http_client=client)
@@ -1273,12 +1483,8 @@ def test_eastmoney_financial_provider_normalizes_quarterly_metrics() -> None:
 
     assert payload["status"] == "completed"
     assert payload["metrics"]["quarter_net_profit_yoy"]["value"] == pytest.approx(0.25)
-    assert payload["metrics"]["quarter_gross_margin_qoq_delta"]["value"] == pytest.approx(
-        0.02
-    )
-    assert payload["metrics"]["quarter_revenue_growth_qoq"]["value"] == pytest.approx(
-        0.06
-    )
+    assert payload["metrics"]["quarter_gross_margin_qoq_delta"]["value"] == pytest.approx(0.02)
+    assert payload["metrics"]["quarter_revenue_growth_qoq"]["value"] == pytest.approx(0.06)
     assert client.calls[0]["params"]["filter"] == '(SECUCODE="300274.SZ")'
 
 
@@ -1320,6 +1526,7 @@ def test_free_combo_waterfall_merges_by_priority_and_keeps_diagnostics() -> None
         "eastmoney_market",
     ]
 
+
 def test_free_combo_times_out_one_source_and_continues_waterfall(monkeypatch) -> None:
     class _SlowSource(_WaterfallSource):
         def fetch_metrics(self, *, company_name: str, ticker: str) -> dict[str, Any]:
@@ -1343,14 +1550,14 @@ def test_free_combo_times_out_one_source_and_continues_waterfall(monkeypatch) ->
     assert payload["provider_attempts"][0]["provider"] == "akshare"
     assert "did not respond within 0.01s" in payload["provider_attempts"][0]["error_message"]
 
+
 def test_free_combo_missing_ticker_is_partial_ready_without_alerts(tmp_path: Path) -> None:
     database = tmp_path / "collection.sqlite3"
     _create_database(database)
     with sqlite3.connect(database) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute(
-            "UPDATE valuation_model_series SET company_ticker='' "
-            "WHERE series_id='series-1'"
+            "UPDATE valuation_model_series SET company_ticker='' WHERE series_id='series-1'"
         )
         result = metrics.refresh_metric_comparison(
             conn,
@@ -1387,6 +1594,7 @@ def test_free_combo_uses_independent_consensus_for_forward_pe() -> None:
     assert payload["metrics"]["forward_pe"] == actual["forward_pe"]
     assert payload["provider_attempts"][-1]["provider"] == "consensus_api"
 
+
 def test_missing_actual_value_is_explicit_and_never_alerts(tmp_path: Path) -> None:
     database = tmp_path / "collection.sqlite3"
     _create_database(database)
@@ -1422,10 +1630,7 @@ def test_missing_actual_value_is_explicit_and_never_alerts(tmp_path: Path) -> No
 def test_metric_timeline_defaults_to_latest_comparable_period(tmp_path: Path) -> None:
     database = tmp_path / "collection.sqlite3"
     _create_database(database)
-    current = {
-        key: {**value, "period": "2026Q1"}
-        for key, value in _actual_values().items()
-    }
+    current = {key: {**value, "period": "2026Q1"} for key, value in _actual_values().items()}
     historical = _actual_values()
 
     class HistoricalProvider:

@@ -55,9 +55,7 @@ def test_filename_company_match_routes_and_indexes_one_project(
     monkeypatch.setattr(private_fund_pdf, "_dataset_workspace_root", lambda: tmp_path)
     monkeypatch.setenv("PRIVATE_FUND_DOCUMENT_CLASSIFIER_USE_LLM", "0")
     _project("sungrow", "阳光电源")
-    batch = private_fund_pdf._create_global_upload_batch(
-        [_upload("阳光电源2025年度报告.pdf")]
-    )
+    batch = private_fund_pdf._create_global_upload_batch([_upload("阳光电源2025年度报告.pdf")])
     ingest = private_fund_pdf._private_fund_ingest_module()
     monkeypatch.setattr(ingest, "build_document_preview", lambda _path: object())
     monkeypatch.setattr(
@@ -88,7 +86,12 @@ def test_global_upload_runs_the_real_incremental_pipeline(
 ) -> None:
     monkeypatch.setattr(private_fund_pdf, "_dataset_workspace_root", lambda: tmp_path)
     monkeypatch.setenv("PRIVATE_FUND_DOCUMENT_CLASSIFIER_USE_LLM", "0")
-    _project("sungrow", "阳光电源")
+    _project(
+        "sungrow",
+        "阳光电源",
+        company_name="阳光电源股份有限公司",
+        company_ticker="300274",
+    )
     source = (
         "阳光电源股份有限公司\n2025年度报告\n"
         "本报告包含经营情况、财务表现、风险因素和未来业务展望。\n"
@@ -104,12 +107,45 @@ def test_global_upload_runs_the_real_incremental_pipeline(
     assert result is not None
     assert result["status"] == "completed"
     assert result["items"][0]["status"] == "completed"
+    assert result["items"][0]["error_message"] is None
     collection_db = tmp_path / "sungrow" / "meta" / "collection.sqlite3"
     with sqlite3.connect(str(collection_db)) as conn:
         document = conn.execute(
             "SELECT status, company_name FROM documents WHERE deleted_at IS NULL"
         ).fetchone()
+        target = conn.execute(
+            "SELECT company_name, company_ticker FROM investment_tracking_targets"
+        ).fetchone()
+        candidate_count = conn.execute(
+            "SELECT COUNT(*) FROM investment_field_candidates"
+        ).fetchone()[0]
     assert document == ("indexed", "阳光电源股份有限公司")
+    assert target == ("阳光电源股份有限公司", "300274.SZ")
+    assert candidate_count >= 1
+
+
+def test_pipeline_canonicalizes_yahoo_shanghai_suffix(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    monkeypatch.setattr(private_fund_pdf, "_dataset_workspace_root", lambda: tmp_path)
+    _project(
+        "cambricon",
+        "寒武纪",
+        company_name="寒武纪",
+        company_ticker="688256.SS",
+    )
+    collection_db = tmp_path / "cambricon" / "meta" / "collection.sqlite3"
+    collection_db.parent.mkdir(parents=True, exist_ok=True)
+
+    target = private_fund_pdf._ensure_pipeline_investment_target(
+        collection_db,
+        "cambricon",
+        {},
+    )
+
+    assert target is not None
+    assert target["company_ticker"] == "688256.SH"
+    assert target["exchange"] == "SSE"
 
 
 def test_same_company_in_multiple_projects_uses_one_canonical_project(
@@ -228,9 +264,7 @@ def test_sample_batch_creates_six_company_projects_and_routes_all_files(
         "Porsche AG",
         "阳光电源",
     }
-    sungrow_items = [
-        item for item in completed["items"] if item["company_name"] == "阳光电源"
-    ]
+    sungrow_items = [item for item in completed["items"] if item["company_name"] == "阳光电源"]
     assert len(sungrow_items) == 3
     assert len({item["matched_dataset_id"] for item in sungrow_items}) == 1
 
@@ -242,9 +276,7 @@ def test_identical_file_is_deduplicated_in_target_project(
     _project("sungrow", "阳光电源")
     target = tmp_path / "_uploads" / "sungrow" / "annual.pdf"
     target.write_bytes(b"same content")
-    batch = private_fund_pdf._create_global_upload_batch(
-        [_upload("annual.pdf", b"same content")]
-    )
+    batch = private_fund_pdf._create_global_upload_batch([_upload("annual.pdf", b"same content")])
     item_id = batch["items"][0]["item_id"]
 
     needs_pipeline = private_fund_pdf._route_global_upload_item(

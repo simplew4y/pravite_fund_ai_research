@@ -13,6 +13,7 @@ import {
   usePrivateFundInvestmentCandidates,
   usePrivateFundInvestmentDailySettings,
   usePrivateFundInvestmentDailySnapshots,
+  usePrivateFundInvestmentMetricLinks,
   usePrivateFundInvestmentPostEvents,
   usePrivateFundInvestmentPostRules,
   usePrivateFundInvestmentTarget,
@@ -52,6 +53,7 @@ vi.mock("@/hooks/usePrivateFundInvestmentTracking", () => ({
   useCreatePrivateFundInvestmentPostJudgment: vi.fn(),
   usePrivateFundInvestmentDailySettings: vi.fn(),
   usePrivateFundInvestmentDailySnapshots: vi.fn(),
+  usePrivateFundInvestmentMetricLinks: vi.fn(),
   useLatestPrivateFundInvestmentDailySnapshot: vi.fn(),
   useUpdatePrivateFundInvestmentDailySettings: vi.fn(),
   useSyncPrivateFundInvestmentDailySnapshot: vi.fn(),
@@ -164,6 +166,27 @@ describe("PrivateFundPrePostWorkbench", () => {
         fieldName: "Target price",
       }),
     ).toBe("目标价");
+    expect(
+      formatInvestmentCandidateValue({
+        ...candidate,
+        category: "valuation_assumption",
+        fieldKey: "valuation_assumption.target_price",
+        valueNumeric: 107.32161372122876,
+        unit: "CNY/share",
+      }),
+    ).toBe("107.32元/股");
+    expect(
+      formatInvestmentCandidateValue({
+        ...candidate,
+        category: "valuation_assumption",
+        fieldKey: "valuation_assumption.equity_risk_premium",
+        valueType: "number",
+        valueNumeric: 0.065,
+        valueText: "6.5%",
+        unit: "%",
+        currency: "",
+      }),
+    ).toBe("6.5%");
   });
 
   it("renders structured valuation numbers ahead of the supporting narrative", () => {
@@ -179,6 +202,8 @@ describe("PrivateFundPrePostWorkbench", () => {
       unit: "CNY/share",
       reportPeriod: "估值基准日",
       metadata: {
+        valuation_model_stale: true,
+        valuation_date: "2022-10-26",
         numeric_metrics: [
           { key: "target_low", label: "目标价下限", value: 100, unit: "CNY/share" },
           { key: "target_high", label: "目标价上限", value: 121, unit: "CNY/share" },
@@ -203,6 +228,9 @@ describe("PrivateFundPrePostWorkbench", () => {
     expect(screen.getByText("WACC")).toBeInTheDocument();
     expect(screen.getByText("8.2%")).toBeInTheDocument();
     expect(screen.getByText("DCF估值，目标价区间为100至121元。")).toBeInTheDocument();
+    expect(
+      screen.getByText("估值模型日期为 2022-10-26，可能已过期，请更新模型后再用于投资判断。"),
+    ).toBeInTheDocument();
   });
 
   beforeEach(() => {
@@ -284,12 +312,39 @@ describe("PrivateFundPrePostWorkbench", () => {
         typeof useLatestPrivateFundInvestmentDailySnapshot
       >,
     );
+    vi.mocked(usePrivateFundInvestmentMetricLinks).mockReturnValue(
+      queryResult({
+        datasetId: "sungrow",
+        baselineVersionId: "",
+        baselineVersionNo: 0,
+        links: [],
+        summary: { metricCount: 0, linkedCount: 0, awaitingCount: 0, alertCount: 0 },
+      }) as unknown as ReturnType<typeof usePrivateFundInvestmentMetricLinks>,
+    );
     vi.mocked(useUpdatePrivateFundInvestmentDailySettings).mockReturnValue(
       mutationResult() as unknown as ReturnType<typeof useUpdatePrivateFundInvestmentDailySettings>,
     );
     vi.mocked(useSyncPrivateFundInvestmentDailySnapshot).mockReturnValue(
       mutationResult() as unknown as ReturnType<typeof useSyncPrivateFundInvestmentDailySnapshot>,
     );
+  });
+
+  it("shows an automatically resolved target without asking for duplicate entry", () => {
+    vi.mocked(usePrivateFundInvestmentTarget).mockReturnValue(
+      queryResult({
+        ...target,
+        securityCode: "300274.SZ",
+        metadata: { identity_auto_created: true },
+      }) as unknown as ReturnType<typeof usePrivateFundInvestmentTarget>,
+    );
+
+    renderWorkbench();
+
+    expect(screen.getByText("已从项目资料自动识别")).toBeInTheDocument();
+    expect(screen.getByText("阳光电源")).toBeInTheDocument();
+    expect(screen.getByText("300274.SZ")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "股票名称" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重新解析" })).toBeEnabled();
   });
 
   it("edits the tracked security and can reparse existing sources", async () => {
@@ -324,6 +379,30 @@ describe("PrivateFundPrePostWorkbench", () => {
     expect(extractMutate).toHaveBeenCalledOnce();
   });
 
+  it("marks a one-of-five parse as incomplete instead of successful", () => {
+    vi.mocked(useExtractPrivateFundInvestmentCandidates).mockReturnValue(
+      mutationResult({
+        mutate: extractMutate,
+        data: {
+          candidates: [candidate],
+          summary: {
+            status: "partial",
+            recognized_category_count: 1,
+            required_category_count: 5,
+            raw_candidate_count: 12,
+            candidate_count: 1,
+          },
+        },
+      }) as unknown as ReturnType<typeof useExtractPrivateFundInvestmentCandidates>,
+    );
+
+    renderWorkbench();
+
+    expect(
+      screen.getByText("本次只识别出 1/5 类字段，结果未完整；可补充资料后重新解析。"),
+    ).toBeInTheDocument();
+  });
+
   it("keeps all five slots visible when the only candidate was rejected", () => {
     vi.mocked(usePrivateFundInvestmentCandidates).mockReturnValue(
       queryResult([{ ...candidate, status: "rejected" }]) as unknown as ReturnType<
@@ -336,6 +415,38 @@ describe("PrivateFundPrePostWorkbench", () => {
     expect(screen.getAllByTestId("investment-decision-slot")).toHaveLength(5);
     expect(screen.getAllByText("资料未识别，可留空；上传更多资料后重新解析。")).toHaveLength(5);
     expect(screen.queryByText("550,000,000元")).toBeNull();
+  });
+
+  it("puts confirmed valuation first, then other parsed fields, then empty slots", () => {
+    const valuationCandidate: PrivateFundInvestmentCandidate = {
+      ...candidate,
+      candidateId: "candidate-target-price",
+      category: "valuation_assumption",
+      fieldKey: "valuation_assumption.target_price",
+      fieldName: "目标价",
+      valueType: "money",
+      valueNumeric: 121,
+      unit: "元/股",
+      status: "verified",
+    };
+    const pendingFinancialCandidate: PrivateFundInvestmentCandidate = {
+      ...candidate,
+      status: "pending_confirmation",
+    };
+    vi.mocked(usePrivateFundInvestmentCandidates).mockReturnValue(
+      queryResult([pendingFinancialCandidate, valuationCandidate]) as unknown as ReturnType<
+        typeof usePrivateFundInvestmentCandidates
+      >,
+    );
+
+    renderWorkbench();
+
+    const slots = screen.getAllByTestId("investment-decision-slot");
+    expect(within(slots[0]).getByText("估值与目标价")).toBeInTheDocument();
+    expect(within(slots[0]).getByText("已确认")).toBeInTheDocument();
+    expect(within(slots[1]).getByText("关键财务指标")).toBeInTheDocument();
+    expect(within(slots[2]).getByText("核心投资逻辑")).toBeInTheDocument();
+    expect(within(slots[2]).getByText("待识别")).toBeInTheDocument();
   });
 
   it("selects verified fields and confirms baseline V1", async () => {
@@ -757,7 +868,7 @@ describe("PrivateFundPrePostWorkbench", () => {
     );
   });
 
-  it("requires a saved target before extracting sources", () => {
+  it("asks for confirmation only when automatic target resolution is unavailable", () => {
     vi.mocked(usePrivateFundInvestmentTarget).mockReturnValue(
       queryResult(null) as unknown as ReturnType<typeof usePrivateFundInvestmentTarget>,
     );
@@ -767,7 +878,9 @@ describe("PrivateFundPrePostWorkbench", () => {
 
     renderWorkbench();
 
-    expect(screen.getByText("请先保存股票名称和代码，再解析已上传的资料。")).toBeInTheDocument();
+    expect(
+      screen.getByText("系统未能从项目和资料中完整识别标的，请确认股票名称和代码后继续。"),
+    ).toBeInTheDocument();
     for (const button of screen.getAllByRole("button", { name: "解析现有资料" })) {
       expect(button).toBeDisabled();
     }

@@ -37,13 +37,13 @@ const ACTIVE_ITEM_STATUSES = new Set([
   "routed",
   "index_queued",
   "indexing",
+  "extracting",
 ]);
 
 function statusPresentation(item: PrivateFundGlobalUploadItem, t: TFunction) {
   if (item.status === "completed" || item.status === "duplicate") {
     return {
-      label:
-        item.status === "duplicate" ? t("globalUpload.duplicate") : t("globalUpload.indexed"),
+      label: item.status === "duplicate" ? t("globalUpload.duplicate") : t("globalUpload.indexed"),
       className: "text-[var(--pf-success-ink)]",
       icon: Check,
     };
@@ -69,7 +69,9 @@ function statusPresentation(item: PrivateFundGlobalUploadItem, t: TFunction) {
     label:
       item.status === "identifying"
         ? t("globalUpload.identifying")
-        : t("globalUpload.routing"),
+        : item.status === "extracting"
+          ? t("prePost.extract.parsing")
+          : t("globalUpload.routing"),
     className: "text-primary",
     icon: Loader2,
   };
@@ -327,9 +329,7 @@ export function PrivateFundGlobalUploadDialog({
               <Progress aria-label={t("globalUpload.progressLabel")} value={progressPercent} />
               <div className="flex items-center justify-between text-[10px] text-[var(--pf-ink-secondary)]">
                 <span>
-                  {processing
-                    ? t("globalUpload.continueWorking")
-                    : t("globalUpload.batchResult")}
+                  {processing ? t("globalUpload.continueWorking") : t("globalUpload.batchResult")}
                 </span>
                 <span>{progressPercent}%</span>
               </div>

@@ -30,16 +30,170 @@ import {
   useSyncPrivateFundInvestmentDailySnapshot,
   useUpdatePrivateFundInvestmentDailySettings,
 } from "@/hooks/usePrivateFundInvestmentTracking";
+import { usePrivateFundValuationTracking } from "@/hooks/usePrivateFundProjects";
 import type {
   PrivateFundInvestmentDailySettings,
   PrivateFundInvestmentDailySnapshot,
   UpdateInvestmentDailySettingsInput,
 } from "@/lib/privateFundInvestmentApi";
+import type { PrivateFundValuationPriceComparison } from "@/lib/privateFundApi";
 import { currentAppLocale } from "@/lib/localeFormat";
 import { cn } from "@/lib/utils";
 
 const HISTORY_FILTERS = { limit: 90 } as const;
 const EMPTY_SNAPSHOTS: PrivateFundInvestmentDailySnapshot[] = [];
+type HistoryWindow = "5" | "20" | "all";
+
+const HISTORY_WINDOWS: Array<{ value: HistoryWindow; label: string }> = [
+  { value: "5", label: "近 5 日" },
+  { value: "20", label: "近 20 日" },
+  { value: "all", label: "全部" },
+];
+
+type PriceScenario = {
+  key: "upside" | "base" | "downside" | "scenario";
+  label: string;
+  price: number;
+  upside: number | null;
+  period: string;
+  source: string;
+  sourceCells: string[];
+  derivationLabel: string;
+  assumptionName: string;
+  assumptionValue: number | null;
+  bvps: number | null;
+  bvpsPeriod: string;
+  bvpsSource: string;
+  pbvImplied: number | null;
+};
+
+type BvpsValue = {
+  value: number;
+  period: string;
+  source: string;
+};
+
+function comparisonBvps(comparison?: PrivateFundValuationPriceComparison): BvpsValue | null {
+  const raw = comparison?.metadata.bvps;
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  const value = typeof row.value === "number" ? row.value : Number(row.value);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return {
+    value,
+    period: String(row.period ?? ""),
+    source: String(row.source ?? ""),
+  };
+}
+
+function priceScenarios(
+  comparison?: PrivateFundValuationPriceComparison,
+  fallbackLatestClose: number | null = null,
+): PriceScenario[] {
+  if (!comparison) return [];
+  const comparisonBvpsValue = comparisonBvps(comparison);
+  const rows = Array.isArray(comparison.metadata.target_scenarios)
+    ? comparison.metadata.target_scenarios
+    : [];
+  const parsed = rows.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    const price = typeof row.value === "number" ? row.value : Number(row.value);
+    if (!Number.isFinite(price)) return [];
+    const scenario = String(row.scenario ?? "")
+      .trim()
+      .toLowerCase();
+    const key: PriceScenario["key"] = /bull|upside|optimistic|乐观|上行/.test(scenario)
+      ? "upside"
+      : /bear|downside|pessimistic|悲观|下行/.test(scenario)
+        ? "downside"
+        : /base|central|基准|中性/.test(scenario)
+          ? "base"
+          : "scenario";
+    const latestClose = comparison.latestClose ?? fallbackLatestClose;
+    const suppliedUpside = typeof row.latest_upside === "number" ? row.latest_upside : null;
+    const source = String(row.source ?? "");
+    const sourceCells = Array.isArray(row.source_cells)
+      ? row.source_cells.map((cell) => String(cell)).filter(Boolean)
+      : source
+        ? [source]
+        : [];
+    const assumptionValue =
+      typeof row.assumption_value === "number"
+        ? row.assumption_value
+        : Number.isFinite(Number(row.assumption_value))
+          ? Number(row.assumption_value)
+          : null;
+    const rowBvps = typeof row.bvps === "number" ? row.bvps : Number(row.bvps);
+    const bvps =
+      Number.isFinite(rowBvps) && rowBvps > 0 ? rowBvps : (comparisonBvpsValue?.value ?? null);
+    const suppliedPbv =
+      typeof row.pbv_implied === "number" ? row.pbv_implied : Number(row.pbv_implied);
+    return [
+      {
+        key,
+        label:
+          key === "upside"
+            ? "乐观"
+            : key === "downside"
+              ? "悲观"
+              : key === "base"
+                ? "基准"
+                : String(row.scenario || "情景"),
+        price,
+        upside: suppliedUpside ?? (latestClose ? price / latestClose - 1 : null),
+        period: String(row.period ?? ""),
+        source,
+        sourceCells,
+        derivationLabel: String(row.derivation_label ?? ""),
+        assumptionName: String(row.assumption_name ?? ""),
+        assumptionValue,
+        bvps,
+        bvpsPeriod: String(row.bvps_period ?? comparisonBvpsValue?.period ?? ""),
+        bvpsSource: String(row.bvps_source ?? comparisonBvpsValue?.source ?? ""),
+        pbvImplied: Number.isFinite(suppliedPbv) ? suppliedPbv : bvps ? price / bvps : null,
+      } satisfies PriceScenario,
+    ];
+  });
+  if (parsed.length) return parsed.sort((left, right) => right.price - left.price);
+  if (comparison.targetPrice === null) return [];
+  return [
+    {
+      key: "base",
+      label: "基准",
+      price: comparison.targetPrice,
+      upside:
+        comparison.latestUpside ??
+        (fallbackLatestClose ? comparison.targetPrice / fallbackLatestClose - 1 : null),
+      period: String(comparison.metadata.target_period ?? ""),
+      source: comparison.targetSource,
+      sourceCells: comparison.targetSource ? [comparison.targetSource] : [],
+      derivationLabel: "单一目标价",
+      assumptionName: "",
+      assumptionValue: null,
+      bvps: comparisonBvpsValue?.value ?? null,
+      bvpsPeriod: comparisonBvpsValue?.period ?? "",
+      bvpsSource: comparisonBvpsValue?.source ?? "",
+      pbvImplied: comparisonBvpsValue ? comparison.targetPrice / comparisonBvpsValue.value : null,
+    },
+  ];
+}
+
+function scenarioBasis(scenario: PriceScenario): string {
+  const assumption =
+    scenario.assumptionName && scenario.assumptionValue !== null
+      ? `${scenario.assumptionName} ${(scenario.assumptionValue * 100).toFixed(1)}%`
+      : "";
+  const sources = scenario.sourceCells.length ? scenario.sourceCells.join(" + ") : scenario.source;
+  return [
+    scenario.period || "期间未注明",
+    scenario.derivationLabel,
+    assumption,
+    sources || "模型目标价",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 type SettingsField =
   | "buyCost"
@@ -490,20 +644,59 @@ function DailySettingsForm({
 function DailyHistory({
   snapshots,
   currency,
+  priceComparison,
 }: {
   snapshots: PrivateFundInvestmentDailySnapshot[];
   currency?: string | null;
+  priceComparison?: PrivateFundValuationPriceComparison;
 }) {
   const { t } = useTranslation();
+  const [historyWindow, setHistoryWindow] = useState<HistoryWindow>("5");
   const ascending = useMemo(
     () => [...snapshots].sort((left, right) => left.tradeDate.localeCompare(right.tradeDate)),
     [snapshots],
   );
-  const descending = useMemo(() => [...ascending].reverse(), [ascending]);
-  const chartData = ascending.map((snapshot) => ({
+  const visibleAscending = useMemo(() => {
+    if (historyWindow === "all") return ascending;
+    return ascending.slice(-Number(historyWindow));
+  }, [ascending, historyWindow]);
+  const descending = useMemo(() => [...visibleAscending].reverse(), [visibleAscending]);
+  const hiddenSnapshotCount = ascending.length - visibleAscending.length;
+  const latestHistoryClose = ascending.length ? ascending[ascending.length - 1].close : null;
+  const scenarios = priceScenarios(priceComparison, latestHistoryClose);
+  const bvps = comparisonBvps(priceComparison);
+  const chartData = visibleAscending.map((snapshot, index) => ({
     tradeDate: snapshot.tradeDate,
     close: snapshot.close,
+    ...(index === visibleAscending.length - 1
+      ? Object.fromEntries(scenarios.map((scenario) => [scenario.key, snapshot.close]))
+      : {}),
   }));
+  if (scenarios.length) {
+    chartData.push({
+      tradeDate: scenarios[0]?.period || "未来12月",
+      close: null,
+      ...Object.fromEntries(scenarios.map((scenario) => [scenario.key, scenario.price])),
+    });
+  }
+  const scenarioSignature = scenarios
+    .map((scenario) => `${scenario.key}:${scenario.price}:${scenario.upside ?? "na"}`)
+    .join("|");
+  const chartRenderKey = `${historyWindow}:${visibleAscending.length}:${visibleAscending.at(-1)?.tradeDate ?? "none"}:${scenarioSignature || "no-scenarios"}`;
+  const ratioFromMetadata =
+    typeof priceComparison?.metadata.upside_to_downside === "number"
+      ? priceComparison.metadata.upside_to_downside
+      : Number.NaN;
+  const scenarioMoves = scenarios
+    .map((scenario) => scenario.upside)
+    .filter((value): value is number => value !== null);
+  const positiveMoves = scenarioMoves.filter((value) => value > 0);
+  const negativeMoves = scenarioMoves.filter((value) => value < 0);
+  const calculatedRatio =
+    positiveMoves.length && negativeMoves.length
+      ? Math.max(...positiveMoves) / Math.abs(Math.min(...negativeMoves))
+      : null;
+  const riskReward = Number.isFinite(ratioFromMetadata) ? ratioFromMetadata : calculatedRatio;
 
   if (!snapshots.length) {
     return (
@@ -528,59 +721,211 @@ function DailyHistory({
             {t("prePost.post.daily.history.title")}
           </h3>
         </div>
-        <span className="text-[10px] text-[var(--pf-ink-muted)]">
-          {t("prePost.post.daily.history.count", { count: snapshots.length })}
-        </span>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <span className="text-[10px] text-[var(--pf-ink-muted)]">
+            当前显示 {visibleAscending.length} / {snapshots.length} 条
+          </span>
+          <div
+            aria-label="价格图时间范围"
+            className="inline-flex rounded-lg border border-[var(--pf-line)] bg-[var(--pf-panel-subtle)] p-0.5"
+            role="group"
+          >
+            {HISTORY_WINDOWS.map((option) => (
+              <button
+                aria-pressed={historyWindow === option.value}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors",
+                  historyWindow === option.value
+                    ? "bg-[var(--pf-panel-raised)] text-[var(--pf-ink)] shadow-sm"
+                    : "text-[var(--pf-ink-muted)] hover:text-[var(--pf-ink)]",
+                )}
+                key={option.value}
+                onClick={() => setHistoryWindow(option.value)}
+                type="button"
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </header>
 
-      <div
-        aria-label={t("prePost.post.daily.history.chartLabel")}
-        className="h-44 border-b border-[var(--pf-line)] px-2 pb-2 pt-4"
-        role="img"
-      >
-        <ResponsiveContainer height="100%" width="100%">
-          <LineChart data={chartData} margin={{ top: 4, right: 12, bottom: 2, left: -14 }}>
-            <CartesianGrid stroke="var(--pf-line)" strokeDasharray="3 4" vertical={false} />
-            <XAxis
-              dataKey="tradeDate"
-              fontSize={10}
-              minTickGap={30}
-              stroke="var(--pf-ink-muted)"
-              tickFormatter={shortTradeDate}
-              tickLine={false}
-            />
-            <YAxis
-              domain={["auto", "auto"]}
-              fontSize={10}
-              stroke="var(--pf-ink-muted)"
-              tickLine={false}
-              width={52}
-            />
-            <Tooltip
-              contentStyle={{
-                background: "var(--pf-panel-raised)",
-                border: "1px solid var(--pf-line)",
-                borderRadius: 8,
-                color: "var(--pf-ink)",
-                fontSize: 10,
-              }}
-              formatter={(value) =>
-                formatPrice(typeof value === "number" ? value : Number(value), currency)
-              }
-              labelFormatter={(label) => formatTradeDate(String(label))}
-            />
-            <Line
-              activeDot={{ r: 3 }}
-              connectNulls
-              dataKey="close"
-              dot={false}
-              name={t("prePost.post.daily.metrics.close")}
-              stroke="var(--pf-accent)"
-              strokeWidth={2}
-              type="monotone"
-            />
-          </LineChart>
-        </ResponsiveContainer>
+      <div className="grid border-b border-[var(--pf-line)] lg:grid-cols-[minmax(0,1fr)_230px]">
+        <div
+          aria-label={t("prePost.post.daily.history.chartLabel")}
+          className="h-52 px-2 pb-2 pt-4"
+          role="img"
+        >
+          <ResponsiveContainer height="100%" key={chartRenderKey} width="100%">
+            <LineChart data={chartData} margin={{ top: 4, right: 12, bottom: 2, left: -14 }}>
+              <CartesianGrid stroke="var(--pf-line)" strokeDasharray="3 4" vertical={false} />
+              <XAxis
+                dataKey="tradeDate"
+                fontSize={10}
+                minTickGap={30}
+                stroke="var(--pf-ink-muted)"
+                tickFormatter={shortTradeDate}
+                tickLine={false}
+              />
+              <YAxis
+                domain={["auto", "auto"]}
+                fontSize={10}
+                stroke="var(--pf-ink-muted)"
+                tickLine={false}
+                width={52}
+              />
+              <Tooltip
+                contentStyle={{
+                  background: "var(--pf-panel-raised)",
+                  border: "1px solid var(--pf-line)",
+                  borderRadius: 8,
+                  color: "var(--pf-ink)",
+                  fontSize: 10,
+                }}
+                formatter={(value) =>
+                  formatPrice(typeof value === "number" ? value : Number(value), currency)
+                }
+                labelFormatter={(label) => formatTradeDate(String(label))}
+              />
+              <Line
+                activeDot={{ r: 3 }}
+                connectNulls
+                dataKey="close"
+                dot={false}
+                isAnimationActive={false}
+                name={t("prePost.post.daily.metrics.close")}
+                stroke="var(--pf-accent)"
+                strokeWidth={2}
+                type="monotone"
+              />
+              {scenarios.map((scenario) => (
+                <Line
+                  connectNulls
+                  dataKey={scenario.key}
+                  dot={{ r: 3, strokeWidth: 2 }}
+                  isAnimationActive={false}
+                  key={scenario.key}
+                  name={`${scenario.label}目标价`}
+                  stroke={
+                    scenario.key === "upside"
+                      ? "#3f8a63"
+                      : scenario.key === "downside"
+                        ? "#b85c4b"
+                        : scenario.key === "base"
+                          ? "#9a7a32"
+                          : "#77736b"
+                  }
+                  strokeDasharray={scenario.key === "base" ? "3 3" : "5 4"}
+                  strokeWidth={2}
+                  type="linear"
+                />
+              ))}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+        <aside className="border-t border-[var(--pf-line)] bg-[var(--pf-panel-subtle)] px-4 py-3 lg:border-l lg:border-t-0">
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <p className="text-[9px] font-semibold tracking-[0.08em] text-[var(--pf-ink-muted)]">
+                未来情景
+              </p>
+              <p className="mt-0.5 text-xs font-semibold text-[var(--pf-ink)]">目标价与涨跌空间</p>
+            </div>
+            <div className="text-right">
+              <p className="text-[8px] font-semibold text-[var(--pf-ink-muted)]">
+                Upside / Downside
+              </p>
+              <p className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-[var(--pf-ink)]">
+                {riskReward === null ? "—" : `${riskReward.toFixed(1)} : 1`}
+              </p>
+            </div>
+          </div>
+          {bvps ? (
+            <div className="mt-3 flex items-end justify-between gap-3 rounded-lg border border-[var(--pf-line)] bg-[var(--pf-panel-raised)] px-3 py-2">
+              <div>
+                <p className="text-[8px] font-semibold tracking-[0.08em] text-[var(--pf-ink-muted)]">
+                  BVPS · {bvps.period || "期间未注明"}
+                </p>
+                <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[var(--pf-ink)]">
+                  {formatPrice(bvps.value, currency)}
+                </p>
+              </div>
+              <p
+                className="max-w-[105px] truncate text-right text-[8px] text-[var(--pf-ink-muted)]"
+                title={bvps.source}
+              >
+                {bvps.source}
+              </p>
+            </div>
+          ) : (
+            <p className="mt-3 rounded-lg border border-dashed border-[var(--pf-line)] px-3 py-2 text-[8px] text-[var(--pf-ink-muted)]">
+              BVPS：模型未提供，P/BV Implied 不计算
+            </p>
+          )}
+          {scenarios.length ? (
+            <div className="mt-3 divide-y divide-[var(--pf-line)]">
+              {scenarios.map((scenario) => (
+                <article className="py-2 first:pt-0" key={`${scenario.key}-${scenario.price}`}>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[10px] font-semibold text-[var(--pf-ink-secondary)]">
+                      {scenario.label}
+                    </span>
+                    <span
+                      className={cn(
+                        "font-mono text-[11px] font-semibold tabular-nums",
+                        scenario.upside !== null && scenario.upside >= 0
+                          ? "text-emerald-700 dark:text-emerald-300"
+                          : "text-red-700 dark:text-red-300",
+                      )}
+                    >
+                      {scenario.upside === null
+                        ? "—"
+                        : `${scenario.upside > 0 ? "+" : ""}${formatNumber(scenario.upside * 100, 1)}%`}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-end justify-between gap-2">
+                    <div>
+                      <p className="text-[8px] text-[var(--pf-ink-muted)]">目标价</p>
+                      <p className="font-mono text-sm font-semibold tabular-nums text-[var(--pf-ink)]">
+                        {formatPrice(scenario.price, currency)}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[8px] text-[var(--pf-ink-muted)]">P/BV Implied</p>
+                      <p className="font-mono text-[11px] font-semibold tabular-nums text-[var(--pf-ink)]">
+                        {scenario.pbvImplied === null ? "—" : `${scenario.pbvImplied.toFixed(2)}x`}
+                      </p>
+                    </div>
+                  </div>
+                  <p
+                    className="mt-0.5 truncate text-[8px] text-[var(--pf-ink-muted)]"
+                    title={scenarioBasis(scenario)}
+                  >
+                    {scenarioBasis(scenario)}
+                  </p>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-4 text-[10px] leading-4 text-[var(--pf-ink-muted)]">
+              估值模型尚未提供可核验的目标价情景。
+            </p>
+          )}
+          <div className="mt-3 border-t border-[var(--pf-line)] pt-2 text-[8px] leading-3 text-[var(--pf-ink-muted)]">
+            <p>
+              估值日：
+              {priceComparison?.valuationDate
+                ? formatTradeDate(priceComparison.valuationDate)
+                : "未注明"}{" "}
+              · 行情日：
+              {ascending.length
+                ? formatTradeDate(ascending[ascending.length - 1].tradeDate)
+                : "未注明"}
+            </p>
+            <p className="mt-1">P/BV Implied = 情景目标价 ÷ BVPS。</p>
+            <p className="mt-1">幅度比不代表情景发生概率。</p>
+          </div>
+        </aside>
       </div>
 
       <div className="max-h-[420px] overflow-auto">
@@ -723,6 +1068,20 @@ function DailyHistory({
           </tbody>
         </table>
       </div>
+      {historyWindow === "all" || hiddenSnapshotCount > 0 ? (
+        <footer className="flex items-center justify-center border-t border-[var(--pf-line)] bg-[var(--pf-panel-subtle)] px-4 py-2.5">
+          <button
+            aria-expanded={historyWindow === "all"}
+            className="rounded-md px-3 py-1.5 text-[10px] font-semibold text-[var(--pf-accent-ink)] transition-colors hover:bg-[var(--pf-accent-soft)]"
+            onClick={() => setHistoryWindow(historyWindow === "all" ? "5" : "all")}
+            type="button"
+          >
+            {historyWindow === "all"
+              ? "收起到近 5 日"
+              : `展开更早数据（还有 ${hiddenSnapshotCount} 天）`}
+          </button>
+        </footer>
+      ) : null}
     </section>
   );
 }
@@ -738,6 +1097,7 @@ export function InvestmentDailyTrackingPanel({
   const settingsQuery = usePrivateFundInvestmentDailySettings(datasetId);
   const snapshotsQuery = usePrivateFundInvestmentDailySnapshots(datasetId, HISTORY_FILTERS);
   const latestQuery = useLatestPrivateFundInvestmentDailySnapshot(datasetId);
+  const valuationQuery = usePrivateFundValuationTracking(datasetId);
   const settingsMutation = useUpdatePrivateFundInvestmentDailySettings(datasetId);
   const syncMutation = useSyncPrivateFundInvestmentDailySnapshot(datasetId);
   const snapshots = snapshotsQuery.data?.snapshots ?? EMPTY_SNAPSHOTS;
@@ -751,6 +1111,7 @@ export function InvestmentDailyTrackingPanel({
     [latestFromHistory, latestQuery.data],
   );
   const currency = latest?.currency || defaultCurrency;
+  const priceComparison = valuationQuery.data?.series[0]?.metricAnalysis.priceComparison;
   const loadErrors = [settingsQuery.error, snapshotsQuery.error, latestQuery.error]
     .map(errorText)
     .filter(Boolean);
@@ -1078,7 +1439,7 @@ export function InvestmentDailyTrackingPanel({
           </p>
         </section>
       ) : (
-        <DailyHistory currency={currency} snapshots={snapshots} />
+        <DailyHistory currency={currency} priceComparison={priceComparison} snapshots={snapshots} />
       )}
 
       <p className="rounded-lg bg-[var(--pf-panel-subtle)] px-3 py-2 text-[10px] leading-4 text-[var(--pf-ink-muted)]">

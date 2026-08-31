@@ -171,12 +171,12 @@ export function LlmConfigProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       if (prepared.state) rememberState(prepared.state);
       if (prepared.ready) return true;
-      setPromptOpen(true);
+      if (!promptDismissedRef.current) setPromptOpen(true);
       return false;
     }
     if ((!loading && config === null) || config?.configured) return true;
     if (loading || applyStatus.applying) return false;
-    setPromptOpen(true);
+    if (!promptDismissedRef.current) setPromptOpen(true);
     return false;
   }, [applyStatus.applying, cloudAccounts, config, enabled, loading, rememberState]);
 

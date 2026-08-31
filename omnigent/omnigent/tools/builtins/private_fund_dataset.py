@@ -90,6 +90,112 @@ _STATUS_SCHEMA: dict[str, Any] = {
     },
 }
 
+_VALUATION_WORKBOOK_LIST_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "dataset_id": {"type": "string"},
+        "query": {
+            "type": "string",
+            "description": "Optional broker, company, ticker, or workbook filename filter.",
+        },
+        "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+    },
+}
+
+_VALUATION_WORKBOOK_SEARCH_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "dataset_id": {"type": "string"},
+        "document_id": {
+            "type": "string",
+            "description": "Exact workbook document_id returned by valuation_workbook_list.",
+        },
+        "query": {"type": "string"},
+        "sheet_names": {"type": "array", "items": {"type": "string"}, "maxItems": 30},
+        "top_k": {"type": "integer", "minimum": 1, "maximum": 30},
+    },
+    "required": ["document_id", "query"],
+}
+
+_VALUATION_WORKBOOK_RANGE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "dataset_id": {"type": "string"},
+        "document_id": {
+            "type": "string",
+            "description": "Exact workbook document_id returned by valuation_workbook_list.",
+        },
+        "sheet_name": {"type": "string"},
+        "range_ref": {
+            "type": "string",
+            "description": "Bounded A1 range such as B4:H20; maximum 500 cells.",
+        },
+    },
+    "required": ["document_id", "sheet_name", "range_ref"],
+}
+
+_VALUATION_FORMULA_TRACE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "dataset_id": {"type": "string"},
+        "document_id": {"type": "string"},
+        "outputs": {
+            "type": "array",
+            "description": "Explicit output cells. Omit to auto-locate EPS outputs.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "sheet_name": {"type": "string"},
+                    "cell_ref": {"type": "string"},
+                    "period": {"type": "string"},
+                    "metric": {"type": "string"},
+                },
+                "required": ["sheet_name", "cell_ref"],
+                "additionalProperties": False,
+            },
+            "maxItems": 12,
+        },
+        "periods": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
+        "max_depth": {"type": "integer", "minimum": 1, "maximum": 12},
+        "max_nodes": {"type": "integer", "minimum": 10, "maximum": 500},
+    },
+    "required": ["document_id"],
+}
+
+_VALUATION_EPS_SENSITIVITY_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "dataset_id": {"type": "string"},
+        "document_id": {"type": "string"},
+        "periods": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
+        "revenue_shocks": {
+            "type": "array",
+            "description": "Decimal revenue changes, for example [-0.1, 0, 0.1].",
+            "items": {"type": "number", "minimum": -1, "maximum": 1},
+            "maxItems": 11,
+        },
+        "gross_margin_shocks": {
+            "type": "array",
+            "description": "Decimal point changes, for example 0.01 means +1 percentage point.",
+            "items": {"type": "number", "minimum": -0.5, "maximum": 0.5},
+            "maxItems": 11,
+        },
+        "expense_ratio_shocks": {
+            "type": "array",
+            "description": "Decimal point changes to R&D/SG&A or total operating expense ratio.",
+            "items": {"type": "number", "minimum": -0.5, "maximum": 0.5},
+            "maxItems": 11,
+        },
+        "pe_multiples": {
+            "type": "array",
+            "description": "Optional P/E values for a separate target-price sensitivity table.",
+            "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000},
+            "maxItems": 15,
+        },
+    },
+    "required": ["document_id"],
+}
+
 _EQUITY_REPORT_GENERATE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -3202,6 +3308,240 @@ class PrivateFundKnowledgeStatusTool(_PrivateFundDatasetBaseTool):
         }
 
 
+class PrivateFundValuationWorkbookListTool(_PrivateFundDatasetBaseTool):
+    """List and identify Excel valuation-model sources in the active project."""
+
+    @classmethod
+    def name(cls) -> str:
+        return "private_fund_valuation_workbook_list"
+
+    @classmethod
+    def description(cls) -> str:
+        return (
+            "List active indexed Excel workbooks and their worksheets. Use this first to lock "
+            "the exact broker/model document_id before any model analysis."
+        )
+
+    def get_schema(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": self.description(),
+                "parameters": _VALUATION_WORKBOOK_LIST_SCHEMA,
+            },
+        }
+
+    def _invoke(self, payload: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+        from omnigent.server import private_fund_valuation_model_analysis
+
+        dataset_id = payload.get("dataset_id")
+        info = self._store(ctx).dataset_info(
+            dataset_id if isinstance(dataset_id, str) else None
+        )
+        return private_fund_valuation_model_analysis.list_workbooks(
+            Path(info["collection_db_path"]),
+            str(info["dataset_id"]),
+            query=str(payload.get("query") or ""),
+            limit=int(payload.get("limit") or 20),
+        )
+
+
+class PrivateFundValuationWorkbookSearchTool(_PrivateFundDatasetBaseTool):
+    """Search one locked valuation workbook without cross-document contamination."""
+
+    @classmethod
+    def name(cls) -> str:
+        return "private_fund_valuation_workbook_search"
+
+    @classmethod
+    def description(cls) -> str:
+        return (
+            "Search metric facts, labels, values, and formulas inside one exact valuation "
+            "workbook document_id. Results never include another workbook or broker report."
+        )
+
+    def get_schema(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": self.description(),
+                "parameters": _VALUATION_WORKBOOK_SEARCH_SCHEMA,
+            },
+        }
+
+    def _invoke(self, payload: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+        from omnigent.server import private_fund_valuation_model_analysis
+
+        dataset_id = payload.get("dataset_id")
+        info = self._store(ctx).dataset_info(
+            dataset_id if isinstance(dataset_id, str) else None
+        )
+        raw_sheets = payload.get("sheet_names")
+        sheet_names = (
+            [str(item) for item in raw_sheets]
+            if isinstance(raw_sheets, list)
+            else None
+        )
+        return private_fund_valuation_model_analysis.search_workbook(
+            Path(info["collection_db_path"]),
+            str(info["dataset_id"]),
+            document_id=str(payload.get("document_id") or ""),
+            query=str(payload.get("query") or ""),
+            sheet_names=sheet_names,
+            top_k=int(payload.get("top_k") or 12),
+        )
+
+
+class PrivateFundValuationReadRangeTool(_PrivateFundDatasetBaseTool):
+    """Read source cells and formulas from a bounded workbook range."""
+
+    @classmethod
+    def name(cls) -> str:
+        return "private_fund_valuation_read_range"
+
+    @classmethod
+    def description(cls) -> str:
+        return (
+            "Read a bounded A1 range from one exact valuation workbook, including displayed "
+            "values, raw values, cached values, formulas, periods, units, and cell evidence IDs."
+        )
+
+    def get_schema(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": self.description(),
+                "parameters": _VALUATION_WORKBOOK_RANGE_SCHEMA,
+            },
+        }
+
+    def _invoke(self, payload: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+        from omnigent.server import private_fund_valuation_model_analysis
+
+        dataset_id = payload.get("dataset_id")
+        info = self._store(ctx).dataset_info(
+            dataset_id if isinstance(dataset_id, str) else None
+        )
+        return private_fund_valuation_model_analysis.read_workbook_range(
+            Path(info["collection_db_path"]),
+            str(info["dataset_id"]),
+            document_id=str(payload.get("document_id") or ""),
+            sheet_name=str(payload.get("sheet_name") or ""),
+            range_ref=str(payload.get("range_ref") or ""),
+        )
+
+
+class PrivateFundValuationFormulaTraceTool(_PrivateFundDatasetBaseTool):
+    """Trace the workbook dependency graph backward from EPS or explicit outputs."""
+
+    @classmethod
+    def name(cls) -> str:
+        return "private_fund_valuation_formula_trace"
+
+    @classmethod
+    def description(cls) -> str:
+        return (
+            "Trace Excel formula dependencies backward from EPS or explicit output cells. "
+            "Returns source cells, formulas, edges, and reachable formula errors."
+        )
+
+    def get_schema(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": self.description(),
+                "parameters": _VALUATION_FORMULA_TRACE_SCHEMA,
+            },
+        }
+
+    def _invoke(self, payload: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+        from omnigent.server import private_fund_valuation_model_analysis
+
+        dataset_id = payload.get("dataset_id")
+        info = self._store(ctx).dataset_info(
+            dataset_id if isinstance(dataset_id, str) else None
+        )
+        raw_outputs = payload.get("outputs")
+        outputs = (
+            [dict(item) for item in raw_outputs if isinstance(item, dict)]
+            if isinstance(raw_outputs, list)
+            else None
+        )
+        raw_periods = payload.get("periods")
+        periods = (
+            [str(item) for item in raw_periods]
+            if isinstance(raw_periods, list)
+            else None
+        )
+        return private_fund_valuation_model_analysis.trace_formula_dependencies(
+            Path(info["collection_db_path"]),
+            str(info["dataset_id"]),
+            document_id=str(payload.get("document_id") or ""),
+            outputs=outputs,
+            periods=periods,
+            max_depth=int(payload.get("max_depth") or 6),
+            max_nodes=int(payload.get("max_nodes") or 200),
+        )
+
+
+class PrivateFundValuationEpsSensitivityTool(_PrivateFundDatasetBaseTool):
+    """Calculate deterministic EPS and target-price sensitivity tables."""
+
+    @classmethod
+    def name(cls) -> str:
+        return "private_fund_valuation_eps_sensitivity"
+
+    @classmethod
+    def description(cls) -> str:
+        return (
+            "Calculate auditable EPS sensitivities for revenue, gross margin, and expense "
+            "ratios, plus a separate EPS × P/E target-price table, from one locked workbook."
+        )
+
+    def get_schema(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": self.description(),
+                "parameters": _VALUATION_EPS_SENSITIVITY_SCHEMA,
+            },
+        }
+
+    def _invoke(self, payload: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+        from omnigent.server import private_fund_valuation_model_analysis
+
+        dataset_id = payload.get("dataset_id")
+        info = self._store(ctx).dataset_info(
+            dataset_id if isinstance(dataset_id, str) else None
+        )
+
+        def numeric_list(name: str) -> list[float] | None:
+            value = payload.get(name)
+            return [float(item) for item in value] if isinstance(value, list) else None
+
+        raw_periods = payload.get("periods")
+        periods = (
+            [str(item) for item in raw_periods]
+            if isinstance(raw_periods, list)
+            else None
+        )
+        return private_fund_valuation_model_analysis.run_eps_sensitivity(
+            Path(info["collection_db_path"]),
+            str(info["dataset_id"]),
+            document_id=str(payload.get("document_id") or ""),
+            periods=periods,
+            revenue_shocks=numeric_list("revenue_shocks"),
+            gross_margin_shocks=numeric_list("gross_margin_shocks"),
+            expense_ratio_shocks=numeric_list("expense_ratio_shocks"),
+            pe_multiples=numeric_list("pe_multiples"),
+        )
+
+
 class PrivateFundDatasetSearchTool(_PrivateFundDatasetBaseTool):
     """Search unified evidence units from the structured dataset."""
 
@@ -3775,6 +4115,11 @@ def build_private_fund_dataset_tools(workspace: Path | None) -> list[Tool]:
     return [
         PrivateFundDatasetStatusTool(workspace),
         PrivateFundKnowledgeStatusTool(workspace),
+        PrivateFundValuationWorkbookListTool(workspace),
+        PrivateFundValuationWorkbookSearchTool(workspace),
+        PrivateFundValuationReadRangeTool(workspace),
+        PrivateFundValuationFormulaTraceTool(workspace),
+        PrivateFundValuationEpsSensitivityTool(workspace),
         PrivateFundDatasetSearchTool(workspace),
         PrivateFundSourceDetailTool(workspace),
         PrivateFundDatasetMemoTool(workspace),

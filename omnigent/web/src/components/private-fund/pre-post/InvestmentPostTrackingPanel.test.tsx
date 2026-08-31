@@ -7,6 +7,7 @@ import {
   useExtractPrivateFundInvestmentPostEvent,
   usePrivateFundInvestmentDailySettings,
   usePrivateFundInvestmentDailySnapshots,
+  usePrivateFundInvestmentMetricLinks,
   usePrivateFundInvestmentPostEvents,
   usePrivateFundInvestmentPostRules,
   useSyncPrivateFundInvestmentDailySnapshot,
@@ -14,6 +15,7 @@ import {
   useUpdatePrivateFundInvestmentPostAlert,
   useUpdatePrivateFundInvestmentPostRule,
 } from "@/hooks/usePrivateFundInvestmentTracking";
+import { usePrivateFundValuationTracking } from "@/hooks/usePrivateFundProjects";
 import type {
   PrivateFundInvestmentBaseline,
   PrivateFundInvestmentDailySettings,
@@ -25,6 +27,7 @@ import { InvestmentPostTrackingPanel } from "./InvestmentPostTrackingPanel";
 vi.mock("@/hooks/usePrivateFundInvestmentTracking", () => ({
   usePrivateFundInvestmentDailySettings: vi.fn(),
   usePrivateFundInvestmentDailySnapshots: vi.fn(),
+  usePrivateFundInvestmentMetricLinks: vi.fn(),
   useLatestPrivateFundInvestmentDailySnapshot: vi.fn(),
   useUpdatePrivateFundInvestmentDailySettings: vi.fn(),
   useSyncPrivateFundInvestmentDailySnapshot: vi.fn(),
@@ -34,6 +37,10 @@ vi.mock("@/hooks/usePrivateFundInvestmentTracking", () => ({
   useUpdatePrivateFundInvestmentPostRule: vi.fn(),
   useUpdatePrivateFundInvestmentPostAlert: vi.fn(),
   useCreatePrivateFundInvestmentPostJudgment: vi.fn(),
+}));
+
+vi.mock("@/hooks/usePrivateFundProjects", () => ({
+  usePrivateFundValuationTracking: vi.fn(),
 }));
 
 vi.mock("recharts", () => ({
@@ -234,6 +241,9 @@ describe("InvestmentPostTrackingPanel", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(usePrivateFundValuationTracking).mockReturnValue(
+      queryResult(undefined) as unknown as ReturnType<typeof usePrivateFundValuationTracking>,
+    );
     ruleMutateAsync.mockResolvedValue({
       ruleId: "rule-profit",
       datasetId: "sungrow",
@@ -260,6 +270,15 @@ describe("InvestmentPostTrackingPanel", () => {
       queryResult(latestDailySnapshot) as unknown as ReturnType<
         typeof useLatestPrivateFundInvestmentDailySnapshot
       >,
+    );
+    vi.mocked(usePrivateFundInvestmentMetricLinks).mockReturnValue(
+      queryResult({
+        datasetId: "sungrow",
+        baselineVersionId: "baseline-v1",
+        baselineVersionNo: 1,
+        links: [],
+        summary: { metricCount: 0, linkedCount: 0, awaitingCount: 0, alertCount: 0 },
+      }) as unknown as ReturnType<typeof usePrivateFundInvestmentMetricLinks>,
     );
     vi.mocked(useUpdatePrivateFundInvestmentDailySettings).mockReturnValue(
       mutationResult({ mutateAsync: dailySettingsMutateAsync }) as unknown as ReturnType<
@@ -298,6 +317,181 @@ describe("InvestmentPostTrackingPanel", () => {
       mutationResult({ mutateAsync: judgmentMutateAsync }) as unknown as ReturnType<
         typeof useCreatePrivateFundInvestmentPostJudgment
       >,
+    );
+  });
+
+  it("shows the pre-to-post metric linkage before the daily and event views", () => {
+    const extraGroups = ["operating", "risk", "thesis", "other", "valuation", "risk"] as const;
+    const primaryLink = {
+      linkId: "link-fair-value",
+      baselineVersionId: "baseline-v1",
+      parentBaselineFieldId: "baseline-field-valuation",
+      category: "valuation_assumption",
+      group: "valuation" as const,
+      metricKey: "valuation_assumption.fair_value_per_share",
+      trackingKey: "valuation_assumption.fair_value_per_share",
+      name: "DCF每股合理价值",
+      baselineValue: 107.32,
+      latestValue: 111.5,
+      absoluteDeviation: 4.18,
+      relativeDeviation: 0.0389,
+      unit: "元/股",
+      currency: "CNY",
+      role: "primary",
+      comparison: "",
+      cadence: "daily",
+      sourceType: "market_price",
+      latestPeriod: "2026-08-24",
+      latestSource: "ifind",
+      status: "above_reference",
+      ruleActive: true,
+      topLevel: true,
+    };
+    vi.mocked(usePrivateFundInvestmentMetricLinks).mockReturnValue(
+      queryResult({
+        datasetId: "sungrow",
+        baselineVersionId: "baseline-v1",
+        baselineVersionNo: 1,
+        links: [
+          primaryLink,
+          ...Array.from({ length: 6 }, (_, index) => ({
+            ...primaryLink,
+            linkId: `link-extra-${index + 2}`,
+            metricKey: `operating.extra_${index + 2}`,
+            trackingKey: `operating.extra_${index + 2}`,
+            name: index === 5 ? "高优先风险指标" : `补充指标 ${index + 2}`,
+            group: extraGroups[index] ?? "other",
+            baselineValue: 100 + index,
+            latestValue: 101 + index,
+            status: index === 5 ? "breached" : "awaiting_update",
+            ruleActive: false,
+          })),
+        ],
+        summary: { metricCount: 7, linkedCount: 7, awaitingCount: 0, alertCount: 1 },
+      }) as unknown as ReturnType<typeof usePrivateFundInvestmentMetricLinks>,
+    );
+
+    render(<InvestmentPostTrackingPanel baseline={baseline} datasetId="sungrow" />);
+
+    expect(screen.getByRole("heading", { name: "投前指标联动" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "投后最新值" })).not.toBeInTheDocument();
+    const linkagePanel = screen.getByRole("region", { name: "投前指标联动" });
+    expect(within(linkagePanel).getAllByRole("article")).toHaveLength(7);
+    expect(screen.getByRole("article", { name: "DCF每股合理价值" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "高优先风险指标" })).toBeInTheDocument();
+    expect(screen.getAllByText("DCF每股合理价值")).toHaveLength(2);
+    expect(screen.getAllByText("107.32元/股")).toHaveLength(2);
+    const featuredLatest = screen.getByTestId("investment-featured-latest-value");
+    expect(within(featuredLatest).getByText("投后最新值")).toBeInTheDocument();
+    expect(within(featuredLatest).getByText("111.5元/股")).toBeInTheDocument();
+    expect(screen.getAllByText("111.5元/股")).toHaveLength(2);
+    expect(screen.getAllByText("高于参考值")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "展开全部 7 项" }));
+    expect(within(linkagePanel).getAllByRole("article")).toHaveLength(8);
+    fireEvent.click(screen.getByRole("button", { name: "收起至前 6 项" }));
+    expect(within(linkagePanel).getAllByRole("article")).toHaveLength(7);
+    expect(screen.getByRole("article", { name: "DCF每股合理价值" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "高优先风险指标" })).toBeInTheDocument();
+  });
+
+  it("overlays valuation scenarios on the daily price history", () => {
+    const scenarioSnapshots = Array.from({ length: 8 }, (_, index) => ({
+      ...latestDailySnapshot,
+      snapshotId: `daily-range-${index}`,
+      tradeDate: `2026-08-${String(14 + index).padStart(2, "0")}`,
+      close: 80 + index,
+    }));
+    vi.mocked(usePrivateFundInvestmentDailySnapshots).mockReturnValue(
+      queryResult({
+        snapshots: scenarioSnapshots,
+        summary: { count: scenarioSnapshots.length },
+      }) as unknown as ReturnType<typeof usePrivateFundInvestmentDailySnapshots>,
+    );
+    vi.mocked(usePrivateFundValuationTracking).mockReturnValue(
+      queryResult({
+        series: [
+          {
+            metricAnalysis: {
+              priceComparison: {
+                latestClose: 100,
+                latestUpside: 0.2,
+                targetPrice: 120,
+                targetSource: "DCF!D20",
+                currency: "CNY",
+                metadata: {
+                  upside_to_downside: 2,
+                  bvps: { value: 30, period: "2026E", source: "Upload Sheet!T183" },
+                  target_scenarios: [
+                    {
+                      value: 150,
+                      scenario: "upside",
+                      period: "估值日",
+                      source: "DCF!N24",
+                      source_cells: ["DCF!H24", "DCF!N24"],
+                      latest_upside: 0.5,
+                      derivation_label: "敏感性派生",
+                      assumption_name: "WACC",
+                      assumption_value: 0.067,
+                    },
+                    {
+                      value: 120,
+                      scenario: "base",
+                      period: "估值日",
+                      source: "DCF!N27",
+                      source_cells: ["DCF!H27", "DCF!N27"],
+                      latest_upside: 0.2,
+                      derivation_label: "敏感性派生",
+                      assumption_name: "WACC",
+                      assumption_value: 0.082,
+                    },
+                    {
+                      value: 75,
+                      scenario: "downside",
+                      period: "估值日",
+                      source: "DCF!N30",
+                      source_cells: ["DCF!H30", "DCF!N30"],
+                      latest_upside: -0.25,
+                      derivation_label: "敏感性派生",
+                      assumption_name: "WACC",
+                      assumption_value: 0.097,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      }) as unknown as ReturnType<typeof usePrivateFundValuationTracking>,
+    );
+
+    render(<InvestmentPostTrackingPanel baseline={baseline} datasetId="sungrow" />);
+
+    expect(screen.getByText("未来情景")).toBeInTheDocument();
+    expect(screen.getByText("2.0 : 1")).toBeInTheDocument();
+    expect(screen.getByText("乐观")).toBeInTheDocument();
+    expect(screen.getByText("基准")).toBeInTheDocument();
+    expect(screen.getByText("悲观")).toBeInTheDocument();
+    expect(screen.getAllByText(/敏感性派生/)).toHaveLength(3);
+    expect(screen.getByText(/WACC 6.7%/)).toBeInTheDocument();
+    expect(screen.getByText(/DCF!H24 \+ DCF!N24/)).toBeInTheDocument();
+    expect(screen.getByText(/估值日：/)).toBeInTheDocument();
+    expect(screen.getByText("幅度比不代表情景发生概率。")).toBeInTheDocument();
+    expect(screen.getByText("BVPS · 2026E")).toBeInTheDocument();
+    expect(screen.getByText("Upload Sheet!T183")).toBeInTheDocument();
+    expect(screen.getAllByText("P/BV Implied")).toHaveLength(3);
+    expect(screen.getByText("5.00x")).toBeInTheDocument();
+
+    expect(screen.getByRole("button", { name: "近 5 日" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("当前显示 5 / 8 条")).toBeInTheDocument();
+    expect(screen.queryByText("2026-08-14")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "展开更早数据（还有 3 天）" }));
+
+    expect(screen.getByText("当前显示 8 / 8 条")).toBeInTheDocument();
+    expect(screen.getByText("2026-08-14")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "收起到近 5 日" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
     );
   });
 

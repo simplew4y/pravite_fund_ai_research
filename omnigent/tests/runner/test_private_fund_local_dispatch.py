@@ -53,6 +53,11 @@ def test_private_fund_tools_are_runner_local_and_native_relayable() -> None:
     for name in (
         "private_fund_dataset_status",
         "private_fund_knowledge_status",
+        "private_fund_valuation_workbook_list",
+        "private_fund_valuation_workbook_search",
+        "private_fund_valuation_read_range",
+        "private_fund_valuation_formula_trace",
+        "private_fund_valuation_eps_sensitivity",
         "private_fund_dataset_search",
         "private_fund_source_detail",
         "private_fund_dataset_memo",

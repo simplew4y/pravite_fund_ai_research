@@ -157,6 +157,45 @@ export interface PrivateFundInvestmentPostExtraction {
   summary: Record<string, unknown> | string | null;
 }
 
+export interface PrivateFundInvestmentMetricLink {
+  linkId: string;
+  baselineVersionId: string;
+  parentBaselineFieldId: string;
+  category: string;
+  group: "valuation" | "operating" | "risk" | "thesis" | "other";
+  metricKey: string;
+  trackingKey: string;
+  name: string;
+  baselineValue: number;
+  latestValue: number | null;
+  absoluteDeviation: number | null;
+  relativeDeviation: number | null;
+  unit: string;
+  currency: string;
+  role: string;
+  comparison: string;
+  cadence: "daily" | "report" | "valuation_model" | "event" | "milestone" | string;
+  sourceType: string;
+  latestPeriod: string;
+  latestSource: string;
+  status: string;
+  ruleActive: boolean;
+  topLevel: boolean;
+}
+
+export interface PrivateFundInvestmentMetricLinks {
+  datasetId: string;
+  baselineVersionId: string;
+  baselineVersionNo: number;
+  links: PrivateFundInvestmentMetricLink[];
+  summary: {
+    metricCount: number;
+    linkedCount: number;
+    awaitingCount: number;
+    alertCount: number;
+  };
+}
+
 export interface ExtractInvestmentPostEventInput {
   documentIds?: string[];
   eventType?: string;
@@ -457,6 +496,32 @@ interface InvestmentPostRuleWire {
   updated_at?: string | null;
 }
 
+interface InvestmentMetricLinkWire {
+  link_id?: string;
+  baseline_version_id?: string;
+  parent_baseline_field_id?: string;
+  category?: string;
+  group?: string;
+  metric_key?: string;
+  tracking_key?: string;
+  name?: string;
+  baseline_value?: number;
+  latest_value?: number | null;
+  absolute_deviation?: number | null;
+  relative_deviation?: number | null;
+  unit?: string;
+  currency?: string;
+  role?: string;
+  comparison?: string;
+  cadence?: string;
+  source_type?: string;
+  latest_period?: string;
+  latest_source?: string;
+  status?: string;
+  rule_active?: boolean;
+  top_level?: boolean;
+}
+
 interface InvestmentDailySettingsWire {
   dataset_id?: string;
   enabled?: boolean;
@@ -741,6 +806,38 @@ function postRuleFromWire(wire: InvestmentPostRuleWire): PrivateFundInvestmentPo
     active: wire.active ?? true,
     createdAt: wire.created_at ?? null,
     updatedAt: wire.updated_at ?? null,
+  };
+}
+
+function metricLinkFromWire(wire: InvestmentMetricLinkWire): PrivateFundInvestmentMetricLink {
+  const group = wire.group;
+  return {
+    linkId: wire.link_id ?? "",
+    baselineVersionId: wire.baseline_version_id ?? "",
+    parentBaselineFieldId: wire.parent_baseline_field_id ?? "",
+    category: wire.category ?? "other",
+    group:
+      group === "valuation" || group === "operating" || group === "risk" || group === "thesis"
+        ? group
+        : "other",
+    metricKey: wire.metric_key ?? "",
+    trackingKey: wire.tracking_key ?? "",
+    name: wire.name ?? "",
+    baselineValue: finiteNumber(wire.baseline_value) ?? 0,
+    latestValue: finiteNumber(wire.latest_value),
+    absoluteDeviation: finiteNumber(wire.absolute_deviation),
+    relativeDeviation: finiteNumber(wire.relative_deviation),
+    unit: wire.unit ?? "",
+    currency: wire.currency ?? "",
+    role: wire.role ?? "supporting",
+    comparison: wire.comparison ?? "",
+    cadence: wire.cadence ?? "event",
+    sourceType: wire.source_type ?? "",
+    latestPeriod: wire.latest_period ?? "",
+    latestSource: wire.latest_source ?? "",
+    status: wire.status ?? "awaiting_update",
+    ruleActive: wire.rule_active ?? false,
+    topLevel: wire.top_level ?? false,
   };
 }
 
@@ -1054,6 +1151,31 @@ export async function listPrivateFundInvestmentPostRules(
     await authenticatedFetch(`${investmentBase(datasetId)}/post-rules`),
   );
   return unwrapList<InvestmentPostRuleWire>(payload, "rules").map(postRuleFromWire);
+}
+
+export async function getPrivateFundInvestmentMetricLinks(
+  datasetId: string,
+): Promise<PrivateFundInvestmentMetricLinks> {
+  const payload = await jsonOrThrow<unknown>(
+    await authenticatedFetch(`${investmentBase(datasetId)}/metric-links`),
+  );
+  const record = isRecord(payload) ? payload : {};
+  const rawSummary = isRecord(record.summary) ? record.summary : {};
+  return {
+    datasetId: typeof record.dataset_id === "string" ? record.dataset_id : datasetId,
+    baselineVersionId:
+      typeof record.baseline_version_id === "string" ? record.baseline_version_id : "",
+    baselineVersionNo: finiteNumber(record.baseline_version_no) ?? 0,
+    links: Array.isArray(record.links)
+      ? (record.links as InvestmentMetricLinkWire[]).map(metricLinkFromWire)
+      : [],
+    summary: {
+      metricCount: finiteNumber(rawSummary.metric_count) ?? 0,
+      linkedCount: finiteNumber(rawSummary.linked_count) ?? 0,
+      awaitingCount: finiteNumber(rawSummary.awaiting_count) ?? 0,
+      alertCount: finiteNumber(rawSummary.alert_count) ?? 0,
+    },
+  };
 }
 
 export async function updatePrivateFundInvestmentPostRule(

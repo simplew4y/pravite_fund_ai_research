@@ -20,9 +20,25 @@ const NUMERIC_TYPES = new Set(["number", "money", "percent", "percentage", "rati
 
 export function formatInvestmentCandidateValue(candidate: PrivateFundInvestmentCandidate): string {
   if (candidate.valueNumeric !== null && candidate.valueNumeric !== undefined) {
-    const value = new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(
-      candidate.valueNumeric,
-    );
+    const sourcePercentDisplay = candidate.valueText?.trim();
+    const percentage =
+      candidate.valueType === "percent" ||
+      candidate.valueType === "percentage" ||
+      /^(?:%|pct|percent|percentage|百分比)$/i.test(candidate.unit?.trim() ?? "");
+    if (
+      percentage &&
+      sourcePercentDisplay &&
+      /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*%$/.test(sourcePercentDisplay)
+    ) {
+      return sourcePercentDisplay;
+    }
+    const targetPrice =
+      candidate.fieldKey.endsWith(".target_price") ||
+      /(?:\/share|每股|元\/股)/i.test(candidate.unit ?? "");
+    const value = new Intl.NumberFormat(undefined, {
+      maximumFractionDigits: targetPrice ? 2 : 4,
+      minimumFractionDigits: targetPrice ? 2 : 0,
+    }).format(candidate.valueNumeric);
     return `${value}${investmentUnitDisplayName(candidate.unit, candidate.currency)}`;
   }
   if (candidate.valueText?.trim()) return candidate.valueText.trim();
@@ -234,6 +250,11 @@ function DecisionCard({
   const contextText = [candidate.reportPeriod, investmentScopeDisplayName(candidate.scope)]
     .filter(Boolean)
     .join(" · ");
+  const valuationModelStale = candidate.metadata.valuation_model_stale === true;
+  const valuationDate =
+    typeof candidate.metadata.valuation_date === "string"
+      ? candidate.metadata.valuation_date
+      : candidate.reportPeriod;
   const statusLabel = t(`prePost.candidates.status.${candidate.status}`, {
     defaultValue: candidate.status,
   });
@@ -311,6 +332,11 @@ function DecisionCard({
           </p>
           {contextText ? (
             <p className="mt-1 text-[9px] text-[var(--pf-ink-muted)]">{contextText}</p>
+          ) : null}
+          {valuationModelStale ? (
+            <p className="mt-2 rounded-md bg-[var(--pf-warning-soft)] px-2 py-1.5 text-[10px] leading-4 text-[var(--pf-warning-ink)]">
+              {t("prePost.candidates.staleValuationModel", { date: valuationDate })}
+            </p>
           ) : null}
         </div>
 
