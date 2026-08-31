@@ -977,6 +977,26 @@
         "title": "CompletedEvent",
         "type": "object"
       },
+      "ConfirmInvestmentBaselineInput": {
+        "properties": {
+          "candidate_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Candidate Ids",
+            "type": "array"
+          },
+          "change_reason": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Change Reason",
+            "type": "string"
+          }
+        },
+        "title": "ConfirmInvestmentBaselineInput",
+        "type": "object"
+      },
       "ConversationDeleted": {
         "description": "Confirmation payload returned after deleting a conversation.",
         "properties": {
@@ -1685,6 +1705,66 @@
         "title": "ErrorEvent",
         "type": "object"
       },
+      "ExtractInvestmentCandidatesInput": {
+        "properties": {
+          "document_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Ids"
+          },
+          "view": {
+            "default": "all",
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "title": "ExtractInvestmentCandidatesInput",
+        "type": "object"
+      },
+      "ExtractInvestmentPostEventInput": {
+        "properties": {
+          "document_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Ids"
+          },
+          "event_type": {
+            "default": "document_update",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Event Type",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 240,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "title": "ExtractInvestmentPostEventInput",
+        "type": "object"
+      },
       "FailedEvent": {
         "description": "Terminal event for a turn that ended with an error.\n\nCarries the final\n`omnigent.server.schemas.ResponseObject` whose\n`error` field describes the failure.",
         "properties": {
@@ -1955,6 +2035,402 @@
           "marketplaceId"
         ],
         "title": "InstallSkillRequest",
+        "type": "object"
+      },
+      "InvestmentBaselineFieldRevisionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline_field_id": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Baseline Field Id",
+            "type": "string"
+          },
+          "value_numeric": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Numeric"
+          },
+          "value_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Text"
+          }
+        },
+        "required": [
+          "baseline_field_id"
+        ],
+        "title": "InvestmentBaselineFieldRevisionInput",
+        "type": "object"
+      },
+      "InvestmentCandidateUpdate": {
+        "properties": {
+          "currency": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "field_name": {
+            "anyOf": [
+              {
+                "maxLength": 240,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Name"
+          },
+          "report_period": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Period"
+          },
+          "review_note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Note"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value_numeric": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Numeric"
+          },
+          "value_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Text"
+          }
+        },
+        "title": "InvestmentCandidateUpdate",
+        "type": "object"
+      },
+      "InvestmentDailySettingsInput": {
+        "properties": {
+          "buy_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy Cost"
+          },
+          "cost_drawdown_threshold_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Drawdown Threshold Pct"
+          },
+          "daily_change_threshold_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Change Threshold Pct"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "invested_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invested Amount"
+          },
+          "max_drawdown_threshold_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Threshold Pct"
+          },
+          "position_quantity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Quantity"
+          },
+          "target_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Price"
+          }
+        },
+        "title": "InvestmentDailySettingsInput",
+        "type": "object"
+      },
+      "InvestmentDailySyncInput": {
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          }
+        },
+        "title": "InvestmentDailySyncInput",
+        "type": "object"
+      },
+      "InvestmentPostAlertUpdate": {
+        "properties": {
+          "status": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "InvestmentPostAlertUpdate",
+        "type": "object"
+      },
+      "InvestmentPostJudgmentInput": {
+        "properties": {
+          "decision": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Decision",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          },
+          "replacement_observation_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Replacement Observation Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "decision",
+          "note"
+        ],
+        "title": "InvestmentPostJudgmentInput",
+        "type": "object"
+      },
+      "InvestmentPostRuleInput": {
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "comparison_mode": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Comparison Mode",
+            "type": "string"
+          },
+          "severity": {
+            "default": "medium",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Severity",
+            "type": "string"
+          },
+          "threshold_numeric": {
+            "title": "Threshold Numeric",
+            "type": "number"
+          }
+        },
+        "required": [
+          "comparison_mode",
+          "threshold_numeric"
+        ],
+        "title": "InvestmentPostRuleInput",
+        "type": "object"
+      },
+      "InvestmentTargetInput": {
+        "properties": {
+          "currency": {
+            "default": "CNY",
+            "maxLength": 12,
+            "title": "Currency",
+            "type": "string"
+          },
+          "exchange": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Exchange",
+            "type": "string"
+          },
+          "market": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Market",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "security_code": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Security Code",
+            "type": "string"
+          },
+          "security_name": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Security Name",
+            "type": "string"
+          },
+          "status": {
+            "default": "active",
+            "maxLength": 40,
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "security_name",
+          "security_code"
+        ],
+        "title": "InvestmentTargetInput",
         "type": "object"
       },
       "LaunchRunnerRequest": {
@@ -2835,6 +3311,21 @@
         "title": "RenameSourceFolderRequest",
         "type": "object"
       },
+      "ResearchItemGovernanceRequest": {
+        "properties": {
+          "item_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Item Ids",
+            "type": "array"
+          }
+        },
+        "title": "ResearchItemGovernanceRequest",
+        "type": "object"
+      },
       "ResourceEventData": {
         "description": "Data payload for a persisted resource lifecycle event.\n\nThese items are written to the conversation store when a\nsession resource is created or deleted, so reconnecting\nclients can discover resource history without replaying the\nlive SSE stream.  The agent loop filters them out of the\nLLM's message context (they are metadata, not conversation\ncontent).",
         "properties": {
@@ -3145,6 +3636,39 @@
           "error"
         ],
         "title": "RetryEvent",
+        "type": "object"
+      },
+      "ReviseInvestmentBaselineInput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_baseline_version_id": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Base Baseline Version Id",
+            "type": "string"
+          },
+          "change_reason": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Change Reason",
+            "type": "string"
+          },
+          "field_updates": {
+            "items": {
+              "$ref": "#/components/schemas/InvestmentBaselineFieldRevisionInput"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Field Updates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_baseline_version_id",
+          "change_reason",
+          "field_updates"
+        ],
+        "title": "ReviseInvestmentBaselineInput",
         "type": "object"
       },
       "RouteGlobalUploadRequest": {
@@ -6423,6 +6947,30 @@
         "title": "UpdateValuationAlertRequest",
         "type": "object"
       },
+      "UpdateValuationModelIdentityRequest": {
+        "properties": {
+          "change_source": {
+            "default": "manual_entry",
+            "maxLength": 80,
+            "title": "Change Source",
+            "type": "string"
+          },
+          "company_name": {
+            "default": "",
+            "maxLength": 240,
+            "title": "Company Name",
+            "type": "string"
+          },
+          "company_ticker": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Company Ticker",
+            "type": "string"
+          }
+        },
+        "title": "UpdateValuationModelIdentityRequest",
+        "type": "object"
+      },
       "UpdateValuationWatchRuleRequest": {
         "properties": {
           "active": {
@@ -9203,6 +9751,1213 @@
         ]
       }
     },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/baselines": {
+      "get": {
+        "operationId": "list_investment_baselines_v1_private_fund_projects__dataset_id__investment_tracking_baselines_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Investment Baselines V1 Private Fund Projects  Dataset Id  Investment Tracking Baselines Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Investment Baselines",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/baselines/confirm": {
+      "post": {
+        "operationId": "confirm_investment_baseline_v1_private_fund_projects__dataset_id__investment_tracking_baselines_confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ConfirmInvestmentBaselineInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Confirm Investment Baseline V1 Private Fund Projects  Dataset Id  Investment Tracking Baselines Confirm Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Investment Baseline",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/baselines/current": {
+      "get": {
+        "operationId": "get_current_investment_baseline_v1_private_fund_projects__dataset_id__investment_tracking_baselines_current_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Current Investment Baseline V1 Private Fund Projects  Dataset Id  Investment Tracking Baselines Current Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Current Investment Baseline",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/baselines/revise": {
+      "post": {
+        "operationId": "revise_investment_baseline_v1_private_fund_projects__dataset_id__investment_tracking_baselines_revise_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviseInvestmentBaselineInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Revise Investment Baseline V1 Private Fund Projects  Dataset Id  Investment Tracking Baselines Revise Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revise Investment Baseline",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/candidates": {
+      "get": {
+        "operationId": "get_investment_candidates_v1_private_fund_projects__dataset_id__investment_tracking_candidates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "title": "View",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Investment Candidates V1 Private Fund Projects  Dataset Id  Investment Tracking Candidates Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Investment Candidates",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/candidates/{candidate_id}": {
+      "patch": {
+        "operationId": "update_investment_candidate_v1_private_fund_projects__dataset_id__investment_tracking_candidates__candidate_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "title": "Candidate Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvestmentCandidateUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Investment Candidate V1 Private Fund Projects  Dataset Id  Investment Tracking Candidates  Candidate Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Investment Candidate",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/daily-settings": {
+      "get": {
+        "operationId": "get_investment_daily_settings_v1_private_fund_projects__dataset_id__investment_tracking_daily_settings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Investment Daily Settings V1 Private Fund Projects  Dataset Id  Investment Tracking Daily Settings Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Investment Daily Settings",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      },
+      "put": {
+        "operationId": "put_investment_daily_settings_v1_private_fund_projects__dataset_id__investment_tracking_daily_settings_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvestmentDailySettingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Investment Daily Settings V1 Private Fund Projects  Dataset Id  Investment Tracking Daily Settings Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Investment Daily Settings",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/daily-snapshots": {
+      "get": {
+        "operationId": "list_investment_daily_snapshots_v1_private_fund_projects__dataset_id__investment_tracking_daily_snapshots_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 180,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Investment Daily Snapshots V1 Private Fund Projects  Dataset Id  Investment Tracking Daily Snapshots Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Investment Daily Snapshots",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/daily-snapshots/latest": {
+      "get": {
+        "operationId": "get_latest_investment_daily_snapshot_v1_private_fund_projects__dataset_id__investment_tracking_daily_snapshots_latest_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Latest Investment Daily Snapshot V1 Private Fund Projects  Dataset Id  Investment Tracking Daily Snapshots Latest Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Latest Investment Daily Snapshot",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/daily-snapshots/sync": {
+      "post": {
+        "operationId": "sync_investment_daily_snapshots_v1_private_fund_projects__dataset_id__investment_tracking_daily_snapshots_sync_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/InvestmentDailySyncInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Sync Investment Daily Snapshots V1 Private Fund Projects  Dataset Id  Investment Tracking Daily Snapshots Sync Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Investment Daily Snapshots",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/extract": {
+      "post": {
+        "operationId": "extract_investment_candidates_v1_private_fund_projects__dataset_id__investment_tracking_extract_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ExtractInvestmentCandidatesInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Extract Investment Candidates V1 Private Fund Projects  Dataset Id  Investment Tracking Extract Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extract Investment Candidates",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/post-alerts/{alert_id}": {
+      "patch": {
+        "operationId": "update_investment_post_alert_v1_private_fund_projects__dataset_id__investment_tracking_post_alerts__alert_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "alert_id",
+            "required": true,
+            "schema": {
+              "title": "Alert Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvestmentPostAlertUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Investment Post Alert V1 Private Fund Projects  Dataset Id  Investment Tracking Post Alerts  Alert Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Investment Post Alert",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/post-events": {
+      "get": {
+        "operationId": "list_investment_post_events_v1_private_fund_projects__dataset_id__investment_tracking_post_events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Investment Post Events V1 Private Fund Projects  Dataset Id  Investment Tracking Post Events Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Investment Post Events",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/post-events/extract": {
+      "post": {
+        "operationId": "extract_investment_post_event_v1_private_fund_projects__dataset_id__investment_tracking_post_events_extract_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ExtractInvestmentPostEventInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Extract Investment Post Event V1 Private Fund Projects  Dataset Id  Investment Tracking Post Events Extract Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extract Investment Post Event",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/post-events/{event_id}": {
+      "get": {
+        "operationId": "get_investment_post_event_v1_private_fund_projects__dataset_id__investment_tracking_post_events__event_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Investment Post Event V1 Private Fund Projects  Dataset Id  Investment Tracking Post Events  Event Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Investment Post Event",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/post-events/{event_id}/judgments": {
+      "post": {
+        "operationId": "create_investment_post_judgment_v1_private_fund_projects__dataset_id__investment_tracking_post_events__event_id__judgments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvestmentPostJudgmentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Investment Post Judgment V1 Private Fund Projects  Dataset Id  Investment Tracking Post Events  Event Id  Judgments Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Investment Post Judgment",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/post-rules": {
+      "get": {
+        "operationId": "list_investment_post_rules_v1_private_fund_projects__dataset_id__investment_tracking_post_rules_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Investment Post Rules V1 Private Fund Projects  Dataset Id  Investment Tracking Post Rules Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Investment Post Rules",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/post-rules/{baseline_field_id}": {
+      "put": {
+        "operationId": "put_investment_post_rule_v1_private_fund_projects__dataset_id__investment_tracking_post_rules__baseline_field_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "baseline_field_id",
+            "required": true,
+            "schema": {
+              "title": "Baseline Field Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvestmentPostRuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Investment Post Rule V1 Private Fund Projects  Dataset Id  Investment Tracking Post Rules  Baseline Field Id  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Investment Post Rule",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/investment-tracking/target": {
+      "get": {
+        "operationId": "get_investment_target_v1_private_fund_projects__dataset_id__investment_tracking_target_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Investment Target V1 Private Fund Projects  Dataset Id  Investment Tracking Target Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Investment Target",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      },
+      "put": {
+        "operationId": "put_investment_target_v1_private_fund_projects__dataset_id__investment_tracking_target_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvestmentTargetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Investment Target V1 Private Fund Projects  Dataset Id  Investment Tracking Target Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Investment Target",
+        "tags": [
+          "private_fund_investment_tracking"
+        ]
+      }
+    },
     "/v1/private-fund/projects/{dataset_id}/memo-comparisons": {
       "get": {
         "operationId": "compare_project_memo_versions_v1_private_fund_projects__dataset_id__memo_comparisons_get",
@@ -9443,6 +11198,223 @@
           }
         },
         "summary": "List Project Research Items",
+        "tags": [
+          "private_fund_pdf"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/research-items-governance": {
+      "get": {
+        "operationId": "list_project_research_item_governance_v1_private_fund_projects__dataset_id__research_items_governance_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "archive_status",
+            "required": false,
+            "schema": {
+              "default": "active",
+              "pattern": "^(active|archived)$",
+              "title": "Archive Status",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Project Research Item Governance V1 Private Fund Projects  Dataset Id  Research Items Governance Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Project Research Item Governance",
+        "tags": [
+          "private_fund_pdf"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/research-items-governance/archive": {
+      "post": {
+        "operationId": "archive_project_research_items_v1_private_fund_projects__dataset_id__research_items_governance_archive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchItemGovernanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Archive Project Research Items V1 Private Fund Projects  Dataset Id  Research Items Governance Archive Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Archive Project Research Items",
+        "tags": [
+          "private_fund_pdf"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/research-items-governance/purge": {
+      "post": {
+        "operationId": "purge_project_research_items_v1_private_fund_projects__dataset_id__research_items_governance_purge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchItemGovernanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Purge Project Research Items V1 Private Fund Projects  Dataset Id  Research Items Governance Purge Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Purge Project Research Items",
+        "tags": [
+          "private_fund_pdf"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/research-items-governance/restore": {
+      "post": {
+        "operationId": "restore_project_research_items_v1_private_fund_projects__dataset_id__research_items_governance_restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchItemGovernanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Restore Project Research Items V1 Private Fund Projects  Dataset Id  Research Items Governance Restore Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Project Research Items",
         "tags": [
           "private_fund_pdf"
         ]
@@ -9857,6 +11829,50 @@
           }
         },
         "summary": "Get Project Tracking Job",
+        "tags": [
+          "private_fund_pdf"
+        ]
+      }
+    },
+    "/v1/private-fund/projects/{dataset_id}/tracking/rebuild": {
+      "post": {
+        "operationId": "rebuild_project_tracking_v1_private_fund_projects__dataset_id__tracking_rebuild_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rebuild Project Tracking V1 Private Fund Projects  Dataset Id  Tracking Rebuild Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rebuild Project Tracking",
         "tags": [
           "private_fund_pdf"
         ]
@@ -10313,6 +12329,69 @@
         ]
       }
     },
+    "/v1/private-fund/projects/{dataset_id}/valuation-models/{series_id}/identity": {
+      "patch": {
+        "operationId": "update_project_valuation_model_identity_v1_private_fund_projects__dataset_id__valuation_models__series_id__identity_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "series_id",
+            "required": true,
+            "schema": {
+              "title": "Series Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateValuationModelIdentityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Project Valuation Model Identity V1 Private Fund Projects  Dataset Id  Valuation Models  Series Id  Identity Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Project Valuation Model Identity",
+        "tags": [
+          "private_fund_pdf"
+        ]
+      }
+    },
     "/v1/private-fund/projects/{dataset_id}/valuation-models/{series_id}/versions/{model_version_id}/overview": {
       "get": {
         "operationId": "get_project_valuation_model_overview_v1_private_fund_projects__dataset_id__valuation_models__series_id__versions__model_version_id__overview_get",
@@ -10375,6 +12454,73 @@
         ]
       }
     },
+    "/v1/private-fund/projects/{dataset_id}/valuation-securities": {
+      "get": {
+        "operationId": "search_project_valuation_securities_v1_private_fund_projects__dataset_id__valuation_securities_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Query",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Search Project Valuation Securities V1 Private Fund Projects  Dataset Id  Valuation Securities Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Project Valuation Securities",
+        "tags": [
+          "private_fund_pdf"
+        ]
+      }
+    },
     "/v1/private-fund/projects/{dataset_id}/valuation-tracking": {
       "get": {
         "operationId": "get_project_valuation_tracking_overview_v1_private_fund_projects__dataset_id__valuation_tracking_get",
@@ -10430,6 +12576,40 @@
             "schema": {
               "title": "Dataset Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "series_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 128,
+              "title": "Series Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_version_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 128,
+              "title": "Model Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_ids",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Document Ids",
+              "type": "array"
             }
           }
         ],

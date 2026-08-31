@@ -79,40 +79,30 @@ def load_llm_config(config_path: str | Path | None = None) -> LLMConfig | None:
     """Load LLM config from env overrides plus the local production YAML."""
 
     selected_path = Path(
-        config_path
-        or os.environ.get("PDF_RESEARCH_LLM_CONFIG")
-        or DEFAULT_CONFIG_PATH
+        config_path or os.environ.get("PDF_RESEARCH_LLM_CONFIG") or DEFAULT_CONFIG_PATH
     ).expanduser()
     data = _read_yaml(selected_path.resolve())
 
     model_name = _first_env("PDF_RESEARCH_LLM_MODEL", "LLM_MODEL_NAME") or str(
         data.get("llm_model_name") or ""
     )
-    base_url = _first_env(
-        "PDF_RESEARCH_LLM_BASE_URL", "LLM_BASE_URL", "OPENAI_BASE_URL"
-    ) or str(data.get("llm_base_url") or "")
-    api_key = _first_env(
-        "PDF_RESEARCH_LLM_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY"
-    ) or str(
+    base_url = _first_env("PDF_RESEARCH_LLM_BASE_URL", "LLM_BASE_URL", "OPENAI_BASE_URL") or str(
+        data.get("llm_base_url") or ""
+    )
+    api_key = _first_env("PDF_RESEARCH_LLM_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY") or str(
         data.get("llm_api_key") or ""
     )
     if not (model_name and base_url and api_key):
         return None
 
     timeout_seconds = float(
-        data.get("llm_timeout_seconds")
-        or os.environ.get("PDF_RESEARCH_LLM_TIMEOUT")
-        or 60
+        data.get("llm_timeout_seconds") or os.environ.get("PDF_RESEARCH_LLM_TIMEOUT") or 60
     )
     max_tokens = int(
-        data.get("llm_max_tokens")
-        or os.environ.get("PDF_RESEARCH_LLM_MAX_TOKENS")
-        or 1200
+        data.get("llm_max_tokens") or os.environ.get("PDF_RESEARCH_LLM_MAX_TOKENS") or 1200
     )
     temperature = float(
-        data.get("llm_temperature")
-        or os.environ.get("PDF_RESEARCH_LLM_TEMPERATURE")
-        or 0.2
+        data.get("llm_temperature") or os.environ.get("PDF_RESEARCH_LLM_TEMPERATURE") or 0.2
     )
     thinking_value = _first_env(
         "PDF_RESEARCH_LLM_ENABLE_THINKING",
@@ -192,6 +182,47 @@ class OpenAICompatibleChatClient:
                 response_format=None,
             )
 
+    def chat_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]],
+        tool_choice: str | dict[str, Any] = "auto",
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> dict[str, Any]:
+        """Return one assistant message from a function-calling completion.
+
+        Tool execution deliberately stays with the caller.  This keeps local
+        filesystem/database access out of the model provider while supporting
+        any OpenAI-compatible provider that returns ``message.tool_calls``.
+        """
+
+        payload: dict[str, Any] = {
+            "model": self.config.model_name,
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": tool_choice,
+            "temperature": self.config.temperature if temperature is None else temperature,
+            "max_tokens": self.config.max_tokens if max_tokens is None else max_tokens,
+        }
+        if self.config.thinking_type:
+            payload["thinking"] = {"type": self.config.thinking_type}
+        if self.config.chat_template_enable_thinking is not None:
+            payload["chat_template_kwargs"] = {
+                "enable_thinking": self.config.chat_template_enable_thinking,
+            }
+        data = self._post_chat_payload(payload)
+        try:
+            message = data["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMError("LLM response did not contain a chat completion.") from exc
+        if not isinstance(message, dict):
+            raise LLMError("LLM response message was invalid.")
+        if not message.get("tool_calls") and not message.get("content"):
+            raise LLMError("LLM response was empty.")
+        return message
+
     def _chat_request(
         self,
         messages: list[dict[str, str]],
@@ -214,27 +245,7 @@ class OpenAICompatibleChatClient:
             payload["chat_template_kwargs"] = {
                 "enable_thinking": self.config.chat_template_enable_thinking,
             }
-        request = urllib.request.Request(
-            _chat_completions_url(self.config.base_url),
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self.config.api_key}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(
-                request, timeout=self.config.timeout_seconds
-            ) as response:
-                data = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:500]
-            raise LLMError(f"LLM request failed with HTTP {exc.code}: {detail}") from exc
-        except urllib.error.URLError as exc:
-            raise LLMError(f"LLM request failed: {exc.reason}") from exc
-        except TimeoutError as exc:
-            raise LLMError("LLM request timed out.") from exc
+        data = self._post_chat_payload(payload)
 
         try:
             choice = data["choices"][0]
@@ -252,3 +263,29 @@ class OpenAICompatibleChatClient:
         if not text:
             raise LLMError("LLM response was empty.")
         return text
+
+    def _post_chat_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Send one non-streaming Chat Completions request."""
+
+        request = urllib.request.Request(
+            _chat_completions_url(self.config.base_url),
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self.config.api_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.config.timeout_seconds) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:500]
+            raise LLMError(f"LLM request failed with HTTP {exc.code}: {detail}") from exc
+        except urllib.error.URLError as exc:
+            raise LLMError(f"LLM request failed: {exc.reason}") from exc
+        except TimeoutError as exc:
+            raise LLMError("LLM request timed out.") from exc
+        if not isinstance(data, dict):
+            raise LLMError("LLM response body was invalid.")
+        return data

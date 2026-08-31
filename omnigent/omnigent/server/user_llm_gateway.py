@@ -81,6 +81,7 @@ class _ModelTarget:
     api_base: str
     api_key: str
     max_output_tokens: int | None = None
+    disable_hidden_thinking: bool = False
 
 
 def _normalize_payload(payload: dict[str, Any], target: _ModelTarget) -> None:
@@ -92,6 +93,34 @@ def _normalize_payload(payload: dict[str, Any], target: _ModelTarget) -> None:
         value = payload.get(key)
         if isinstance(value, int) and not isinstance(value, bool) and value > limit:
             payload[key] = limit
+
+
+def _disable_hidden_thinking(payload: dict[str, Any], target: _ModelTarget) -> None:
+    """Keep DeepSeek-compatible turns from ending with reasoning-only output.
+
+    Claude's native client requests Anthropic ``thinking`` blocks.  DeepSeek's
+    OpenAI-compatible endpoint maps those blocks to ``reasoning_content``.  On
+    long tool-driven turns the upstream can return only reasoning content and
+    an empty visible ``content`` field, which makes the UI appear to stop after
+    the last tool call.  Forward the provider's explicit disable flag through
+    LiteLLM so the available completion budget is reserved for the answer.
+    """
+
+    if not target.disable_hidden_thinking:
+        return
+    payload.pop("thinking", None)
+    extra_body = payload.get("extra_body")
+    payload["extra_body"] = {
+        **(extra_body if isinstance(extra_body, dict) else {}),
+        "thinking": {"type": "disabled"},
+    }
+
+
+def _is_deepseek_target(config: UserLlmConfig) -> bool:
+    material = " ".join(
+        (config.preset, config.provider, config.base_url, config.model)
+    ).casefold()
+    return "deepseek" in material
 
 
 def _provider_error_status(exc: Exception, source: str) -> tuple[int, str]:
@@ -196,6 +225,7 @@ def create_user_llm_gateway_router(storage_location: str) -> APIRouter:
             model=_target_model(config),
             api_base=config.base_url,
             api_key=config.api_key,
+            disable_hidden_thinking=_is_deepseek_target(config),
         )
 
     def provider_error(exc: Exception, target: _ModelTarget) -> HTTPException:
@@ -213,6 +243,7 @@ def create_user_llm_gateway_router(storage_location: str) -> APIRouter:
         payload = await request.json()
         payload.pop("model", None)
         _normalize_payload(payload, target)
+        _disable_hidden_thinking(payload, target)
         stream = bool(payload.get("stream"))
         try:
             import litellm
@@ -251,6 +282,7 @@ def create_user_llm_gateway_router(storage_location: str) -> APIRouter:
         payload = await request.json()
         payload.pop("model", None)
         _normalize_payload(payload, target)
+        _disable_hidden_thinking(payload, target)
         thinking = payload.pop("thinking", None)
         if thinking is not None:
             extra_body = payload.get("extra_body")

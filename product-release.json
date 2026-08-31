@@ -1,12 +1,12 @@
 {
-  "productVersion": "0.2.2",
+  "productVersion": "0.2.3",
   "legacyDataBaseline": "0.1.1",
-  "databaseChanged": false,
-  "databaseTargetVersion": "0.2.1",
+  "databaseChanged": true,
+  "databaseTargetVersion": "0.2.3",
   "chatDatabase": {
     "migrationSystem": "alembic",
     "schemaChanged": false,
-    "productVersion": "0.2.2"
+    "productVersion": "0.2.3"
   },
   "migrations": [
     {
@@ -33,6 +33,66 @@
       "component": "valuation_tracking",
       "fromVersion": "0.1.1",
       "toVersion": "0.2.1"
+    },
+    {
+      "id": "investment-tracking-0.2.2",
+      "component": "investment_tracking",
+      "fromVersion": "0.1.1",
+      "toVersion": "0.2.2"
+    },
+    {
+      "id": "collection-core-version-sync-0.2.2",
+      "component": "collection_core",
+      "fromVersion": "0.2.1",
+      "toVersion": "0.2.2"
+    },
+    {
+      "id": "document-taxonomy-version-sync-0.2.2",
+      "component": "document_taxonomy",
+      "fromVersion": "0.2.1",
+      "toVersion": "0.2.2"
+    },
+    {
+      "id": "risk-catalyst-version-sync-0.2.2",
+      "component": "risk_catalyst_tracking",
+      "fromVersion": "0.2.1",
+      "toVersion": "0.2.2"
+    },
+    {
+      "id": "valuation-tracking-version-sync-0.2.2",
+      "component": "valuation_tracking",
+      "fromVersion": "0.2.1",
+      "toVersion": "0.2.2"
+    },
+    {
+      "id": "investment-daily-tracking-0.2.3",
+      "component": "investment_tracking",
+      "fromVersion": "0.2.2",
+      "toVersion": "0.2.3"
+    },
+    {
+      "id": "collection-core-version-sync-0.2.3",
+      "component": "collection_core",
+      "fromVersion": "0.2.2",
+      "toVersion": "0.2.3"
+    },
+    {
+      "id": "document-taxonomy-version-sync-0.2.3",
+      "component": "document_taxonomy",
+      "fromVersion": "0.2.2",
+      "toVersion": "0.2.3"
+    },
+    {
+      "id": "risk-catalyst-version-sync-0.2.3",
+      "component": "risk_catalyst_tracking",
+      "fromVersion": "0.2.2",
+      "toVersion": "0.2.3"
+    },
+    {
+      "id": "valuation-tracking-version-sync-0.2.3",
+      "component": "valuation_tracking",
+      "fromVersion": "0.2.2",
+      "toVersion": "0.2.3"
     }
   ]
 }

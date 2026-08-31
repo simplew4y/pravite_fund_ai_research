@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -31,7 +32,13 @@ import { LlmConfigProvider, useLlmConfiguration } from "./LlmConfigContext";
 
 function ConfigurationProbe() {
   const { requireConfiguration } = useLlmConfiguration();
-  return <button onClick={() => void requireConfiguration()}>Check model</button>;
+  const [ready, setReady] = useState<boolean | null>(null);
+  return (
+    <>
+      <button onClick={() => void requireConfiguration().then(setReady)}>Check model</button>
+      {ready !== null && <span>Configuration ready: {String(ready)}</span>}
+    </>
+  );
 }
 
 function renderProvider(path: string) {
@@ -69,7 +76,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("LlmConfigProvider configuration prompt", () => {
-  it("does not reopen after Later during the same login session", async () => {
+  it("does not reopen after Later during the same login session or a later model check", async () => {
     renderProvider("/");
     expect(await screen.findByText("尚未配置模型服务")).toBeInTheDocument();
 
@@ -82,7 +89,38 @@ describe("LlmConfigProvider configuration prompt", () => {
     expect(screen.queryByText("尚未配置模型服务")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Check model" }));
-    expect(await screen.findByText("尚未配置模型服务")).toBeInTheDocument();
+    expect(await screen.findByText("Configuration ready: false")).toBeInTheDocument();
+    expect(screen.queryByText("尚未配置模型服务")).toBeNull();
+  });
+
+  it("does not repeatedly reopen the insufficient balance prompt after Later", async () => {
+    mocks.serverInfo.cloud_accounts_enabled = true;
+    const insufficientBalanceState = {
+      userId: "user-1",
+      source: "platform" as const,
+      ready: false,
+      reason: "insufficient_balance",
+      detail: "平台账户余额不足。",
+      activeLabel: "平台模型",
+      byok: null,
+      platform: null,
+    };
+    mocks.getModelServiceState.mockResolvedValue(insufficientBalanceState);
+    mocks.prepareModelService.mockResolvedValue({
+      ready: false,
+      state: insufficientBalanceState,
+    });
+
+    renderProvider("/");
+    expect(await screen.findByText("平台余额不足")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "稍后" }));
+    await waitFor(() => expect(screen.queryByText("平台余额不足")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Check model" }));
+    expect(await screen.findByText("Configuration ready: false")).toBeInTheDocument();
+    expect(mocks.prepareModelService).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("平台余额不足")).toBeNull();
   });
 
   it("does not reopen the insufficient balance prompt after viewing the account", async () => {

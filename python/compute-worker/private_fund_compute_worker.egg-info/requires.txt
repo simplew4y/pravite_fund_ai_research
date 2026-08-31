@@ -1,0 +1,18 @@
+openpyxl<4,>=3.1
+PyMuPDF<2,>=1.24
+
+[all]
+akshare==1.18.81
+reportlab<5,>=4
+
+[all:python_version < "3.10"]
+urllib3==1.26.20
+
+[market]
+akshare==1.18.81
+
+[market:python_version < "3.10"]
+urllib3==1.26.20
+
+[pdf]
+reportlab<5,>=4

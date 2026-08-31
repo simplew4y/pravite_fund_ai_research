@@ -10,6 +10,7 @@ lifespan exits.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import httpx
 import pytest
@@ -69,6 +70,65 @@ async def test_lifespan_shutdown_invokes_registry_shutdown(
         f"hook is missing — every server restart will leak any tmux "
         f"sessions registered during the previous lifetime."
     )
+
+
+async def test_lifespan_valuation_worker_reuses_resolved_workspace(
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Startup recovery and polling use the same resolved workspace."""
+    from omnigent.server import private_fund_valuation_worker
+
+    workspace = tmp_path / "private-fund-workspace"
+    resolved_workspaces: list[Path] = []
+    recovered_workspaces: list[Path] = []
+    polled_workspaces: list[Path] = []
+    cycle_started = asyncio.Event()
+    event_loop = asyncio.get_running_loop()
+
+    def fake_workspace_root() -> Path:
+        resolved_workspaces.append(workspace)
+        return workspace
+
+    def fake_recover_interrupted_jobs(candidate: Path) -> int:
+        recovered_workspaces.append(candidate)
+        return 0
+
+    def fake_run_cycle(
+        candidate: Path,
+        _llm_client: object | None,
+        *,
+        max_jobs_per_db: int,
+    ) -> int:
+        assert max_jobs_per_db == 2
+        polled_workspaces.append(candidate)
+        event_loop.call_soon_threadsafe(cycle_started.set)
+        return 0
+
+    monkeypatch.setenv("PRIVATE_FUND_VALUATION_BACKGROUND_WORKER", "1")
+    monkeypatch.setattr(
+        private_fund_valuation_worker,
+        "_workspace_root",
+        fake_workspace_root,
+    )
+    monkeypatch.setattr(
+        private_fund_valuation_worker,
+        "recover_interrupted_jobs",
+        fake_recover_interrupted_jobs,
+    )
+    monkeypatch.setattr(
+        private_fund_valuation_worker,
+        "run_cycle",
+        fake_run_cycle,
+    )
+
+    async with app.router.lifespan_context(app):
+        await asyncio.wait_for(cycle_started.wait(), timeout=1.0)
+
+    assert resolved_workspaces == [workspace]
+    assert recovered_workspaces == [workspace]
+    assert polled_workspaces == [workspace]
 
 
 async def test_lifespan_starts_periodic_metrics_otel_publisher(

@@ -1,0 +1,297 @@
+{
+  "main": {
+    "id": "0da6be0eb07368fe",
+    "type": "split",
+    "children": [
+      {
+        "id": "f9aa5e20491d9af1",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "49b3d516f2626f2a",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "分工.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "分工"
+            }
+          },
+          {
+            "id": "5580b346258c9da5",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "分工.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "分工"
+            }
+          },
+          {
+            "id": "bf2a4f55bde77f89",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "飞书投资云.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "飞书投资云"
+            }
+          },
+          {
+            "id": "6115ebb19c6259ef",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "Untitled 1.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "Untitled 1"
+            }
+          },
+          {
+            "id": "936e69b0dcd3fae4",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "claude.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "claude"
+            }
+          }
+        ],
+        "currentTab": 4
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "9810db30f58ee385",
+    "type": "split",
+    "children": [
+      {
+        "id": "44a6ec77c5865b5b",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "df133c6bfd9ad781",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-folder-closed",
+              "title": "Files"
+            }
+          },
+          {
+            "id": "4bfc81ea9d43f993",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "Search"
+            }
+          },
+          {
+            "id": "f37be34e41a72d73",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-bookmark",
+              "title": "Bookmarks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "3dfde374fa94392c",
+    "type": "split",
+    "children": [
+      {
+        "id": "3d3b30fa242688b0",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "a5885cc871ffc0a1",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "file": "飞书投资云.md",
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "Backlinks"
+            }
+          },
+          {
+            "id": "9b0c62d65ecb0be8",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "file": "飞书投资云.md",
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "Outgoing links"
+            }
+          },
+          {
+            "id": "d1552c12d604bcb8",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "Tags"
+            }
+          },
+          {
+            "id": "e620e3bd0f794f77",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "All properties"
+            }
+          },
+          {
+            "id": "733e2ba72be36616",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "file": "飞书投资云.md",
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "Outline"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:Open quick switcher": false,
+      "graph:Open graph view": false,
+      "canvas:Create new canvas": false,
+      "daily-notes:Open today's daily note": false,
+      "templates:Insert template": false,
+      "command-palette:Open command palette": false,
+      "bases:Create new base": false
+    }
+  },
+  "active": "936e69b0dcd3fae4",
+  "lastOpenFiles": [
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/versions/v001-undated.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/analyses/v001-确定性分析.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Total-Capex-(CNY-m)-·-PL_BS_CFS!O217-cf56b8b5.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/PV-inverter-sales-volume-·-Sensitivity-!D2-7c786eda.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/PV-inverter-sales-volume-·-Sensitivity-!C2-305b8caf.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Net-profit-(CNYm)-·-Sensitivity-!E9-f325f7f6.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Net-profit-(CNYm)-·-Sensitivity-!D9-3d924897.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Net-profit-(CNYm)-·-Sensitivity-!C9-d5d98204.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Net-debt-·-PL_BS_CFS!B122-62e342e8.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Net-cash-from-operating-activities-·-PL_BS_CFS!O151-c677e718.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Enterprise-Value-·-DCF!M26-1c4617d9.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Enterprise-Value-·-DCF!L26-54875d6e.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Enterprise-Value-·-DCF!J26-a36deda7.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Enterprise-Value-·-DCF!I26-4ab95e70.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Enterprise-Value-·-DCF!H26-50241dcd.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Enterprise-Value-·-DCF!E26-09495ef8.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/END_NET_CASH_IND-·-Upload-Sheet!U124-d84488f0.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/END_NET_CASH_IND-·-Upload-Sheet!F124-cb38e0ce.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/END_NET_CASH_IND-·-Upload-Sheet!E124-c908d956.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/END_NET_CASH_IND-·-Upload-Sheet!D124-af1917e6.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Debt-Beta-·-DCF!E38-baad68c9.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/Cost-of-Debt-·-DCF!E36-39b48206.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/CAPEX_IND-·-Upload-Sheet!L107-2999ef4c.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/CAPEX_IND-·-Upload-Sheet!K107-62c3b1fd.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/CAPEX_IND-·-Upload-Sheet!J107-6541ea09.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence/CAPEX_IND-·-Upload-Sheet!I107-d780d587.md",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/versions",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/analyses",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35/evidence",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/_views/估值版本.base",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/_views/Memo版本.base",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值/300274-v44-99733b35",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/_views",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d/04-估值",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_fac01c62364b8269af3d",
+    "users/319f0707-1332-47f8-858b-e3e83eac4e03/投研知识库/10-项目/dataset_2e43f03c76ebf2de75cc/04-估值/300274-v44-de04c739/versions",
+    "Pasted image 20260811154825.png",
+    "Pasted image 20260811153214.png",
+    "Pasted image 20260811152854.png",
+    "Pasted image 20260811152259.png",
+    "Pasted image 20260811152123.png",
+    "Pasted image 20260811151931.png",
+    "Pasted image 20260811151818.png",
+    "Pasted image 20260811151815.png",
+    "Pasted image 20260811151746.png",
+    "Pasted image 20260811151607.png"
+  ]
+}

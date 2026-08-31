@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import Any
 
 _DEFAULT_RELEASE = {
-    "productVersion": "0.2.1",
+    "productVersion": "0.2.3",
     "legacyDataBaseline": "0.1.1",
     "databaseChanged": True,
-    "databaseTargetVersion": "0.2.1",
+    "databaseTargetVersion": "0.2.3",
     "migrations": [],
 }
 

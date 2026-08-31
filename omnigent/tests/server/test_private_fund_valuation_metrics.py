@@ -13,6 +13,45 @@ from omnigent.server import private_fund_valuation_metrics as metrics
 from omnigent.server import private_fund_valuation_tracking as tracking
 
 
+def test_reads_valuation_date_from_labeled_workbook_cell() -> None:
+    with sqlite3.connect(":memory:") as conn:
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE valuation_model_versions (
+                model_version_id TEXT PRIMARY KEY,
+                doc_id TEXT NOT NULL
+            );
+            CREATE TABLE excel_cells (
+                cell_id TEXT PRIMARY KEY,
+                doc_id TEXT NOT NULL,
+                sheet_name TEXT NOT NULL,
+                cell_ref TEXT NOT NULL,
+                display_value TEXT,
+                raw_value TEXT,
+                row_label TEXT,
+                col_label TEXT
+            );
+            INSERT INTO valuation_model_versions VALUES ('version-1', 'doc-model');
+            INSERT INTO excel_cells VALUES (
+                'date-cell', 'doc-model', 'DCF', 'E3',
+                '2022-10-26T00:00:00', '2022-10-26T00:00:00',
+                'Valuation Date', ''
+            );
+            """
+        )
+
+        result = metrics._model_valuation_date_from_cells(conn, "version-1")
+
+    assert result == {
+        "value": "2022-10-26",
+        "source": "DCF!E3",
+        "evidence_id": "cell:date-cell",
+        "evidence_ids": ["cell:date-cell"],
+        "source_cells": ["DCF!E3"],
+    }
+
+
 class _FakeProvider:
     name = "verified-test-api"
 
@@ -85,6 +124,18 @@ class _FakeHttpResponse:
 
     def json(self) -> dict[str, Any]:
         return self.payload
+
+
+class _FakeIFindClient:
+    def __init__(self, payloads: list[dict[str, Any]]) -> None:
+        self.payloads = list(payloads)
+        self.calls: list[dict[str, Any]] = []
+
+    def post(self, url: str, **kwargs: Any) -> _FakeHttpResponse:
+        self.calls.append({"url": url, **kwargs})
+        if not self.payloads:
+            raise AssertionError("unexpected iFind HTTP call")
+        return _FakeHttpResponse(self.payloads.pop(0))
 
 
 class _FakeEastmoneyClient:
@@ -435,9 +486,7 @@ def test_extracts_exactly_five_metrics_and_compares_to_api_values(tmp_path: Path
     )
     timeline = payload["metric_timeline"]
     assert timeline["default_period"] == "2025Q2"
-    selected_period = next(
-        item for item in timeline["periods"] if item["period"] == "2025Q2"
-    )
+    selected_period = next(item for item in timeline["periods"] if item["period"] == "2025Q2")
     assert selected_period["compared_count"] == 3
     assert {
         item["metric_key"] for item in selected_period["comparisons"]
@@ -450,7 +499,6 @@ def test_extracts_exactly_five_metrics_and_compares_to_api_values(tmp_path: Path
         "单季营收增速环比",
     }
     assert all(alert["alert_type"] == "model_actual_gap" for alert in alerts)
-
 
 
 def test_market_refresh_preserves_model_values_when_actual_period_is_newer(
@@ -611,6 +659,15 @@ def test_hk_ticker_accepts_short_code_and_pads_provider_symbol() -> None:
     assert identity.market == "hk"
 
 
+def test_shanghai_yahoo_suffix_is_canonicalized_for_market_providers() -> None:
+    identity = metrics._security_identity("688256.SS")
+
+    assert identity.canonical_ticker == "688256.SH"
+    assert identity.provider_symbol == "688256"
+    assert identity.exchange == "SH"
+    assert identity.market == "a_share"
+
+
 def test_free_combo_is_the_free_default_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         "PRIVATE_FUND_MARKET_DATA_PROVIDER",
@@ -632,11 +689,380 @@ def test_free_combo_is_the_free_default_provider(monkeypatch: pytest.MonkeyPatch
         "akshare",
     ]
 
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "errorcode": 0,
+            "errmsg": "success",
+            "tables": [
+                {
+                    "thscode": "300274.SZ",
+                    "time": ["2026-07-17", "2026-07-20"],
+                    "table": {
+                        "open": [9.8, 10.3],
+                        "high": [10.6, 11.0],
+                        "low": [9.7, 10.1],
+                        "close": [10.5, 10.8],
+                        "volume": [1000, 1200],
+                        "amount": [10_500, 12_960],
+                    },
+                }
+            ],
+        },
+        {
+            "errorcode": 0,
+            "errmsg": "success",
+            "time": ["2026-07-17", "2026-07-20"],
+            "indicators": "open,high,low,close,volume,amount",
+            "data": [
+                [9.8, 10.3],
+                [10.6, 11.0],
+                [9.7, 10.1],
+                [10.5, 10.8],
+                [1000, 1200],
+                [10_500, 12_960],
+            ],
+        },
+    ],
+)
+def test_ifind_daily_prices_parse_supported_response_shapes(payload: dict[str, Any]) -> None:
+    client = _FakeIFindClient([payload])
+    provider = metrics.IFindMarketDataProvider(
+        access_token="test-access-token",
+        refresh_token="",
+        http_client=client,
+        request_timeout_seconds=3,
+    )
+
+    result = provider.fetch_daily_prices(
+        ticker="300274.SZ",
+        start_date=date(2026, 7, 1),
+        end_date=date(2026, 7, 20),
+    )
+
+    assert result["provider"] == "ifind"
+    assert result["canonical_ticker"] == "300274.SZ"
+    assert result["bars"] == [
+        {
+            "trade_date": "2026-07-17",
+            "open": 9.8,
+            "high": 10.6,
+            "low": 9.7,
+            "close": 10.5,
+            "volume": 1000.0,
+            "amount": 10_500.0,
+        },
+        {
+            "trade_date": "2026-07-20",
+            "open": 10.3,
+            "high": 11.0,
+            "low": 10.1,
+            "close": 10.8,
+            "volume": 1200.0,
+            "amount": 12_960.0,
+        },
+    ]
+    call = client.calls[0]
+    assert call["url"].endswith("/cmd_history_quotation")
+    assert call["headers"] == {"access_token": "test-access-token"}
+    assert call["json"] == {
+        "codes": "300274.SZ",
+        "indicators": "open,high,low,close,volume,amount",
+        "startdate": "2026-07-01",
+        "enddate": "2026-07-20",
+        "functionpara": {"Interval": "D", "Fill": "Omit", "CPS": "1"},
+    }
+
+
+def test_ifind_refreshes_an_expired_access_token_once() -> None:
+    client = _FakeIFindClient(
+        [
+            {"errorcode": -1303, "errmsg": "access token expired"},
+            {"errorcode": 0, "data": {"access_token": "rotated-test-token"}},
+            {
+                "errorcode": 0,
+                "tables": [
+                    {
+                        "time": ["2026-07-20"],
+                        "table": {"close": [10.8], "amount": [12_960]},
+                    }
+                ],
+            },
+        ]
+    )
+    provider = metrics.IFindMarketDataProvider(
+        access_token="expired-test-token",
+        refresh_token="refresh-test-token",
+        http_client=client,
+    )
+
+    result = provider.fetch_daily_prices(
+        ticker="300274.SZ",
+        start_date=date(2026, 7, 20),
+        end_date=date(2026, 7, 20),
+    )
+
+    assert result["bars"][0]["close"] == pytest.approx(10.8)
+    assert [call["url"].rsplit("/", 1)[-1] for call in client.calls] == [
+        "cmd_history_quotation",
+        "get_access_token",
+        "cmd_history_quotation",
+    ]
+    assert client.calls[1]["headers"] == {"refresh_token": "refresh-test-token"}
+    assert "json" not in client.calls[1]
+    assert client.calls[2]["headers"] == {"access_token": "rotated-test-token"}
+
+
+def test_ifind_redacts_tokens_from_provider_errors() -> None:
+    access_token = "sensitive-access-value"
+    refresh_token = "sensitive-refresh-value"
+    client = _FakeIFindClient(
+        [
+            {
+                "errorcode": -999,
+                "errmsg": (
+                    f"permission denied; access_token={access_token}; "
+                    f"refresh_token={refresh_token}"
+                ),
+            }
+        ]
+    )
+    provider = metrics.IFindMarketDataProvider(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        http_client=client,
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        provider.fetch_daily_prices(
+            ticker="300274.SZ",
+            start_date=date(2026, 7, 20),
+            end_date=date(2026, 7, 20),
+        )
+
+    message = str(exc_info.value)
+    assert access_token not in message
+    assert refresh_token not in message
+    assert message.count("[REDACTED]") == 2
+
+
+def test_ifind_does_not_refresh_again_when_retried_token_is_rejected() -> None:
+    client = _FakeIFindClient(
+        [
+            {"errorcode": -1303, "errmsg": "access token expired"},
+            {"errorcode": 0, "data": {"access_token": "rotated-test-token"}},
+            {"errorcode": -1303, "errmsg": "access token expired"},
+        ]
+    )
+    provider = metrics.IFindMarketDataProvider(
+        access_token="expired-test-token",
+        refresh_token="refresh-test-token",
+        http_client=client,
+    )
+
+    with pytest.raises(RuntimeError, match="remains invalid after one refresh"):
+        provider.fetch_daily_prices(
+            ticker="300274.SZ",
+            start_date=date(2026, 7, 20),
+            end_date=date(2026, 7, 20),
+        )
+
+    assert [call["url"].rsplit("/", 1)[-1] for call in client.calls].count("get_access_token") == 1
+
+
+def test_hybrid_daily_prices_try_ifind_first_and_keep_fallback_diagnostics() -> None:
+    class _RejectedDailySource(_WaterfallSource):
+        def fetch_daily_prices(
+            self, *, ticker: str, start_date: date, end_date: date
+        ) -> dict[str, Any]:
+            del ticker, start_date, end_date
+            raise RuntimeError(f"{self.name} request rejected")
+
+    provider = metrics.FreeComboMarketDataProvider(
+        ifind_provider=_RejectedDailySource("ifind", {}),
+        eastmoney_market_provider=_RejectedDailySource("eastmoney_market", {}),
+        akshare_provider=_WaterfallSource("akshare", {}),
+    )
+
+    result = provider.fetch_daily_prices(
+        ticker="300274.SZ",
+        start_date=date(2026, 7, 20),
+        end_date=date(2026, 7, 20),
+    )
+
+    assert result["provider"] == "free_combo"
+    assert result["bars"][0]["close"] == pytest.approx(10.0)
+    assert [item["provider"] for item in result["provider_attempts"]] == [
+        "ifind",
+        "eastmoney_market",
+        "akshare",
+    ]
+    assert result["provider_attempts"][0]["status"] == "failed"
+    assert result["provider_attempts"][1]["status"] == "failed"
+    assert result["provider_attempts"][2]["status"] == "completed"
+
+
+def test_ifind_mode_without_access_token_is_explicitly_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "ifind")
+    monkeypatch.delenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", raising=False)
+
+    provider = metrics.default_market_data_provider()
+    result = provider.fetch_metrics(company_name="Demo Corp", ticker="300274.SZ")
+
+    assert isinstance(provider, metrics.UnavailableMarketDataProvider)
+    assert provider.name == "ifind"
+    assert result["status"] == "unavailable"
+    assert "PRIVATE_FUND_IFIND_ACCESS_TOKEN" in result["error"]
+
+
+def test_hybrid_mode_enables_ifind_daily_source_when_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "hybrid")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "test-access-token")
+    monkeypatch.delenv("PRIVATE_FUND_MARKET_DATA_API_URL", raising=False)
+
+    provider = metrics.default_market_data_provider()
+
+    assert isinstance(provider, metrics.FreeComboMarketDataProvider)
+    assert isinstance(provider.ifind_provider, metrics.IFindMarketDataProvider)
+
+
+def test_default_market_provider_reuses_identity_for_same_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "ifind")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "identity-test-access-token")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_REFRESH_TOKEN", "identity-test-refresh-token")
+
+    first = metrics.default_market_data_provider()
+    second = metrics.default_market_data_provider()
+
+    assert first is second
+    config_key = metrics._default_market_data_provider_config_key()
+    assert all("identity-test-access-token" not in entry[2] for entry in config_key)
+    assert all("identity-test-refresh-token" not in entry[2] for entry in config_key)
+
+
+def test_default_market_provider_invalidates_when_environment_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "ifind")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "first-config-test-token")
+
+    first = metrics.default_market_data_provider()
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "second-config-test-token")
+    second = metrics.default_market_data_provider()
+
+    assert first is not second
+    assert isinstance(first, metrics.IFindMarketDataProvider)
+    assert isinstance(second, metrics.IFindMarketDataProvider)
+
+
+def test_ifind_refreshed_token_survives_across_default_factory_fetches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _FakeIFindClient(
+        [
+            {"errorcode": -1303, "errmsg": "access token expired"},
+            {"errorcode": 0, "data": {"access_token": "factory-rotated-token"}},
+            {
+                "errorcode": 0,
+                "tables": [{"time": ["2026-07-20"], "table": {"close": [10.8]}}],
+            },
+            {
+                "errorcode": 0,
+                "tables": [{"time": ["2026-07-21"], "table": {"close": [11.0]}}],
+            },
+        ]
+    )
+    monkeypatch.setattr(metrics.httpx, "post", client.post)
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "ifind")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_ACCESS_TOKEN", "factory-expired-token")
+    monkeypatch.setenv("PRIVATE_FUND_IFIND_REFRESH_TOKEN", "factory-refresh-token")
+
+    first = metrics.default_market_data_provider()
+    first_result = first.fetch_daily_prices(
+        ticker="300274.SZ",
+        start_date=date(2026, 7, 20),
+        end_date=date(2026, 7, 20),
+    )
+    second = metrics.default_market_data_provider()
+    second_result = second.fetch_daily_prices(
+        ticker="300274.SZ",
+        start_date=date(2026, 7, 21),
+        end_date=date(2026, 7, 21),
+    )
+
+    assert first is second
+    assert first_result["bars"][0]["close"] == pytest.approx(10.8)
+    assert second_result["bars"][0]["close"] == pytest.approx(11.0)
+    endpoints = [call["url"].rsplit("/", 1)[-1] for call in client.calls]
+    assert endpoints == [
+        "cmd_history_quotation",
+        "get_access_token",
+        "cmd_history_quotation",
+        "cmd_history_quotation",
+    ]
+    assert endpoints.count("get_access_token") == 1
+    assert client.calls[-1]["headers"] == {"access_token": "factory-rotated-token"}
+
+
+def test_unknown_market_provider_does_not_silently_fall_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVATE_FUND_MARKET_DATA_PROVIDER", "typo-provider")
+
+    provider = metrics.default_market_data_provider()
+    result = provider.fetch_metrics(company_name="Demo Corp", ticker="300274.SZ")
+
+    assert isinstance(provider, metrics.UnavailableMarketDataProvider)
+    assert provider.name == "typo-provider"
+    assert result["status"] == "unavailable"
+    assert result["error"] == "Unknown market data provider: typo-provider."
+
+
 def test_target_price_is_compared_with_valuation_and_latest_closes(tmp_path: Path) -> None:
     database = tmp_path / "collection.sqlite3"
     _create_database(database)
     with sqlite3.connect(database) as conn:
         conn.row_factory = sqlite3.Row
+        now = "2026-07-20T00:00:00+00:00"
+        for scenario, value, cell_ref in (("bull", 150.0, "D18"), ("bear", 75.0, "D22")):
+            node_id = f"target-{scenario}"
+            conn.execute(
+                """
+                INSERT INTO valuation_model_nodes
+                    (node_id, series_id, canonical_key, node_kind, metric_key, display_name,
+                     scope, period, scenario, first_seen_at, updated_at)
+                VALUES (?, 'series-1', ?, 'output', 'target_price', 'Target Price',
+                        'company', '12M', ?, ?, ?)
+                """,
+                (node_id, f"output|target-price|12m|{scenario}", scenario, now, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO valuation_model_node_values
+                    (node_value_id, model_version_id, node_id, value_numeric, value_text,
+                     unit, formula, formula_fingerprint, sheet_name, cell_ref, evidence_id,
+                     quality_status, confidence, metadata_json, created_at)
+                VALUES (?, 'version-1', ?, ?, ?, 'CNY/share', '', '', 'DCF', ?, ?,
+                        'candidate_complete', 0.99, '{}', ?)
+                """,
+                (
+                    f"value-{scenario}",
+                    node_id,
+                    value,
+                    str(value),
+                    cell_ref,
+                    f"fact:{scenario}",
+                    now,
+                ),
+            )
         result = metrics.refresh_metric_comparison(
             conn,
             dataset_id="demo",
@@ -665,7 +1091,142 @@ def test_target_price_is_compared_with_valuation_and_latest_closes(tmp_path: Pat
     assert price["implied_upside"] == pytest.approx(120.0 / 82.0 - 1.0)
     assert price["latest_upside"] == pytest.approx(0.20)
     assert price["target_source"] == "DCF!D20"
+    scenarios = price["metadata"]["target_scenarios"]
+    assert scenarios[0]["scenario"] == "base"
+    assert {item["scenario"] for item in scenarios} == {"base", "upside", "downside"}
+    assert {item["scenario"]: item["latest_upside"] for item in scenarios} == pytest.approx(
+        {"base": 0.2, "upside": 0.5, "downside": -0.25}
+    )
+    assert price["metadata"]["upside_to_downside"] == pytest.approx(2.0)
     assert cached_bars == 3
+
+
+def test_dcf_wacc_sensitivity_derives_auditable_price_scenarios(tmp_path: Path) -> None:
+    database = tmp_path / "collection.sqlite3"
+    _create_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.row_factory = sqlite3.Row
+        now = "2026-07-20T00:00:00+00:00"
+        conn.execute(
+            """
+            INSERT INTO valuation_model_nodes
+                (node_id, series_id, canonical_key, node_kind, metric_key, display_name,
+                 scope, period, scenario, first_seen_at, updated_at)
+            VALUES ('wacc-node', 'series-1', 'assumption|wacc|current|base', 'assumption',
+                    'wacc', 'WACC', 'company', 'Current', 'base', ?, ?)
+            """,
+            (now, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO valuation_model_node_values
+                (node_value_id, model_version_id, node_id, value_numeric, value_text,
+                 unit, formula, formula_fingerprint, sheet_name, cell_ref, evidence_id,
+                 quality_status, confidence, metadata_json, created_at)
+            VALUES ('wacc-value', 'version-1', 'wacc-node', 0.08, '8.0%', '%', '', '',
+                    'DCF', 'E14', 'cell:wacc', 'candidate_complete', 0.99, '{}', ?)
+            """,
+            (now,),
+        )
+        cells = [
+            ("rate-header", "H21", "Rate", None),
+            ("value-header", "N21", "Per share", None),
+            ("rate-upside", "H22", "6.5%", 0.065),
+            ("value-upside", "N22", "150.0", 150.0),
+            ("rate-base", "H23", "8.0%", 0.08),
+            ("value-base", "N23", "120.0", 120.0),
+            ("rate-downside", "H24", "9.5%", 0.095),
+            ("value-downside", "N24", "75.0", 75.0),
+            ("bvps-label", "A183", "Book Value per share", None),
+            ("bvps-period", "T29", "2026E", None),
+            ("bvps-value", "T183", "30.0", 30.0),
+        ]
+        conn.executemany(
+            """
+            INSERT INTO excel_cells
+                (cell_id, doc_id, sheet_name, cell_ref, display_value, raw_value,
+                 numeric_value, row_label, col_label, number_format)
+            VALUES (?, 'model-v1', 'DCF', ?, ?, '', ?, '', '', '')
+            """,
+            cells,
+        )
+
+        result = metrics.refresh_metric_comparison(
+            conn,
+            dataset_id="demo",
+            series=dict(conn.execute("SELECT * FROM valuation_model_series").fetchone()),
+            version=dict(conn.execute("SELECT * FROM valuation_model_versions").fetchone()),
+            provider=_FakePriceProvider(_actual_values()),
+        )
+        conn.commit()
+
+    price = result["price_comparison"]
+    assert price["target_price"] == pytest.approx(120.0)
+    assert price["target_source"] == "DCF!N23"
+    assert price["metadata"]["target_scenario_method"] == "dcf_wacc_sensitivity"
+    assert price["metadata"]["target_price_evidence_nodes"][0]["source"] == "DCF!D20"
+    scenarios = price["metadata"]["target_scenarios"]
+    assert {item["scenario"]: item["value"] for item in scenarios} == pytest.approx(
+        {"base": 120.0, "upside": 150.0, "downside": 75.0}
+    )
+    assert {item["scenario"]: item["assumption_value"] for item in scenarios} == pytest.approx(
+        {"base": 0.08, "upside": 0.065, "downside": 0.095}
+    )
+    assert all(item["derivation_label"] == "敏感性派生" for item in scenarios)
+    assert price["metadata"]["bvps"] == {
+        "value": 30.0,
+        "unit": "CNY/share",
+        "period": "2026E",
+        "source": "DCF!T183",
+        "source_cells": ["DCF!A183", "DCF!T29", "DCF!T183"],
+        "evidence_id": "cell:bvps-value",
+        "evidence_ids": ["cell:bvps-label", "cell:bvps-period", "cell:bvps-value"],
+    }
+    assert {item["scenario"]: item["pbv_implied"] for item in scenarios} == pytest.approx(
+        {"base": 4.0, "upside": 5.0, "downside": 2.5}
+    )
+    assert scenarios[1]["source_cells"] == ["DCF!H22", "DCF!N22"]
+    assert scenarios[1]["evidence_ids"] == ["cell:rate-upside", "cell:value-upside"]
+    assert price["metadata"]["upside_to_downside"] == pytest.approx(2.0)
+
+
+def test_single_verified_target_degrades_to_base_without_inventing_scenarios(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "collection.sqlite3"
+    _create_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.row_factory = sqlite3.Row
+        now = "2026-07-20T00:00:00+00:00"
+        conn.execute(
+            """
+            INSERT INTO valuation_model_nodes
+                (node_id, series_id, canonical_key, node_kind, metric_key, display_name,
+                 scope, period, scenario, first_seen_at, updated_at)
+            VALUES ('false-percent-target', 'series-1', 'output|false-target', 'output',
+                    'target_price', 'Target Price', 'company', 'Current', 'bull', ?, ?)
+            """,
+            (now, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO valuation_model_node_values
+                (node_value_id, model_version_id, node_id, value_numeric, value_text,
+                 unit, formula, formula_fingerprint, sheet_name, cell_ref, evidence_id,
+                 quality_status, confidence, metadata_json, created_at)
+            VALUES ('false-percent-value', 'version-1', 'false-percent-target', 0.53,
+                    '53%', '%', '', '', 'Control panel', 'H18', 'cell:false-percent',
+                    'candidate_complete', 0.99, '{}', ?)
+            """,
+            (now,),
+        )
+        analysis = metrics._target_price_analysis(conn, "version-1")
+
+    assert analysis["method"] == "single_target_base"
+    assert len(analysis["evidence_nodes"]) == 1
+    assert len(analysis["scenarios"]) == 1
+    assert analysis["scenarios"][0]["scenario"] == "base"
+    assert analysis["scenarios"][0]["value"] == pytest.approx(120.0)
 
 
 def test_agent_skill_formats_metrics_and_overrides_valuation_date(tmp_path: Path) -> None:
@@ -856,7 +1417,6 @@ class _WaterfallSource:
         }
 
 
-
 class _FakeTencentClient:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
@@ -891,7 +1451,6 @@ class _FakeTencentClient:
         )
 
 
-
 def test_public_market_http_proxy_requires_explicit_opt_in(monkeypatch) -> None:
     monkeypatch.setenv("HTTPS_PROXY", "http://unreachable.invalid:7897")
     monkeypatch.delenv("PRIVATE_FUND_MARKET_TRUST_ENV_PROXY", raising=False)
@@ -899,6 +1458,7 @@ def test_public_market_http_proxy_requires_explicit_opt_in(monkeypatch) -> None:
 
     monkeypatch.setenv("PRIVATE_FUND_MARKET_TRUST_ENV_PROXY", "1")
     assert metrics._market_data_trust_env_proxy() is True
+
 
 def test_tencent_hk_provider_returns_turnover_when_akshare_upstream_is_unavailable() -> None:
     client = _FakeTencentClient()
@@ -914,6 +1474,7 @@ def test_tencent_hk_provider_returns_turnover_when_akshare_upstream_is_unavailab
     assert client.calls[0]["params"]["param"] == "hk00700,day,,,140,"
     assert client.calls[0]["timeout"] == 10.0
 
+
 def test_eastmoney_financial_provider_normalizes_quarterly_metrics() -> None:
     client = _FakeEastmoneyClient()
     provider = metrics.EastmoneyFinancialMarketDataProvider(http_client=client)
@@ -922,12 +1483,8 @@ def test_eastmoney_financial_provider_normalizes_quarterly_metrics() -> None:
 
     assert payload["status"] == "completed"
     assert payload["metrics"]["quarter_net_profit_yoy"]["value"] == pytest.approx(0.25)
-    assert payload["metrics"]["quarter_gross_margin_qoq_delta"]["value"] == pytest.approx(
-        0.02
-    )
-    assert payload["metrics"]["quarter_revenue_growth_qoq"]["value"] == pytest.approx(
-        0.06
-    )
+    assert payload["metrics"]["quarter_gross_margin_qoq_delta"]["value"] == pytest.approx(0.02)
+    assert payload["metrics"]["quarter_revenue_growth_qoq"]["value"] == pytest.approx(0.06)
     assert client.calls[0]["params"]["filter"] == '(SECUCODE="300274.SZ")'
 
 
@@ -969,6 +1526,7 @@ def test_free_combo_waterfall_merges_by_priority_and_keeps_diagnostics() -> None
         "eastmoney_market",
     ]
 
+
 def test_free_combo_times_out_one_source_and_continues_waterfall(monkeypatch) -> None:
     class _SlowSource(_WaterfallSource):
         def fetch_metrics(self, *, company_name: str, ticker: str) -> dict[str, Any]:
@@ -992,12 +1550,15 @@ def test_free_combo_times_out_one_source_and_continues_waterfall(monkeypatch) ->
     assert payload["provider_attempts"][0]["provider"] == "akshare"
     assert "did not respond within 0.01s" in payload["provider_attempts"][0]["error_message"]
 
+
 def test_free_combo_missing_ticker_is_partial_ready_without_alerts(tmp_path: Path) -> None:
     database = tmp_path / "collection.sqlite3"
     _create_database(database)
     with sqlite3.connect(database) as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute("UPDATE valuation_model_series SET company_ticker='' WHERE series_id='series-1'")
+        conn.execute(
+            "UPDATE valuation_model_series SET company_ticker='' WHERE series_id='series-1'"
+        )
         result = metrics.refresh_metric_comparison(
             conn,
             dataset_id="demo",
@@ -1032,6 +1593,7 @@ def test_free_combo_uses_independent_consensus_for_forward_pe() -> None:
 
     assert payload["metrics"]["forward_pe"] == actual["forward_pe"]
     assert payload["provider_attempts"][-1]["provider"] == "consensus_api"
+
 
 def test_missing_actual_value_is_explicit_and_never_alerts(tmp_path: Path) -> None:
     database = tmp_path / "collection.sqlite3"
@@ -1068,10 +1630,7 @@ def test_missing_actual_value_is_explicit_and_never_alerts(tmp_path: Path) -> No
 def test_metric_timeline_defaults_to_latest_comparable_period(tmp_path: Path) -> None:
     database = tmp_path / "collection.sqlite3"
     _create_database(database)
-    current = {
-        key: {**value, "period": "2026Q1"}
-        for key, value in _actual_values().items()
-    }
+    current = {key: {**value, "period": "2026Q1"} for key, value in _actual_values().items()}
     historical = _actual_values()
 
     class HistoricalProvider:

@@ -1,0 +1,73 @@
+---
+title: CAPEX_IND · Upload Sheet!E107
+aliases: []
+tags:
+- private-fund
+- managed
+- evidence-card
+entity_type: evidence-card
+entity_id: 757a257ad95f127b763b9613
+dataset_id: dataset_4254f790209c2bfcd24d
+source_system: omnigent
+source_version: fact:4b5a3a435754c64ce35cb920adc405b85198da7a
+sync_key: dataset:dataset_4254f790209c2bfcd24d:evidence-card:757a257ad95f127b763b9613:fact:4b5a3a435754c64ce35cb920adc405b85198da7a
+managed_by: omnigent
+projector_version: private-fund-obsidian-v3.1
+sensitivity: internal
+updated_at: '2026-08-24T23:05:59.428862+00:00'
+company: 300274 v44
+evidence_id: fact:4b5a3a435754c64ce35cb920adc405b85198da7a
+evidence_kind: fact
+evidence_status: resolved
+review_state: needs-review
+source_file: 300274 v44
+sheet_name: Upload Sheet
+cell_ref: E107
+---
+
+<!-- AUTO:BEGIN -->
+
+# 📝 CAPEX_IND · Upload Sheet!E107
+
+> [!warning] 待复核
+> 置信度 65%；该卡片用于回答“这条结论来自哪里”。
+
+## 证据值
+
+**0**
+
+## 来源定位
+
+- 资料：[300274 v44](</Users/Admin/project/private_fund_ai_research/output/users/319f0707-1332-47f8-858b-e3e83eac4e03/private_fund_datasets/dataset_4254f790209c2bfcd24d/raw/300274 v44.xlsx>)
+- 文件版本：v1
+- 文档日期：—
+- Sheet：`Upload Sheet`
+- 单元格：`E107`
+- 来源范围：`Upload Sheet!E107`
+
+## 单元格上下文
+
+| 行标签 | 列标签 | 原始值 | 公式 | 数字格式 |
+|---|---|---:|---|---|
+| CAPEX_IND | 2011 | 0 | `—` | `General` |
+
+## 质量说明
+
+- 指标名称由邻近标签推断
+- 单位缺失
+
+> [!info]- 审计信息
+> Evidence ID：`fact:4b5a3a435754c64ce35cb920adc405b85198da7a`  
+> 文档 ID：`3cd8e270ef8430b0a7fcf11d1b0ff0a4ee91acdf`  
+> 质量状态：`review_required`
+
+<!-- AUTO:END -->
+
+<!-- USER:BEGIN -->
+
+## 研究员批注
+
+> [!note] 手写区
+> 本区域由研究员维护，后台同步不得覆盖。
+
+<!-- USER:END -->

@@ -11,10 +11,34 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openpyxl import Workbook, load_workbook
 
+from omnigent.server import private_fund_investment_tracking as investment_tracking
 from omnigent.server import private_fund_valuation_agent as valuation_agent
 from omnigent.server import private_fund_valuation_tracking as valuation
 from omnigent.server import private_fund_valuation_worker as valuation_worker
 from omnigent.server.routes import private_fund_pdf
+
+
+def test_yahoo_shanghai_suffix_is_canonicalized_for_valuation_tracking() -> None:
+    assert valuation._canonical_security_ticker("688256.SS") == (
+        "688256.SH",
+        "a_share",
+        "SH",
+        "688256",
+    )
+
+
+def test_security_directory_seed_includes_cambricon(tmp_path: Path) -> None:
+    database = tmp_path / "collection.sqlite3"
+
+    matches = valuation.search_security_directory(
+        database,
+        "cambricon",
+        query="688256",
+    )
+
+    assert [(item["company_name"], item["ticker"]) for item in matches] == [
+        ("寒武纪", "688256.SH")
+    ]
 
 
 def _create_collection(path: Path) -> None:
@@ -160,6 +184,22 @@ def _drain(path: Path) -> list[dict[str, object]]:
     return results
 
 
+def _put_sungrow_target(path: Path) -> dict[str, Any]:
+    return investment_tracking.put_target(
+        path,
+        "demo",
+        {
+            "company_name": "阳光电源",
+            "company_ticker": "300274",
+            "market": "A股",
+            "exchange": "SZ",
+            "currency": "CNY",
+            "tracking_status": "active",
+            "metadata": {},
+        },
+    )
+
+
 class _FakeValuationAgent:
     class _Config:
         model_name = "test-valuation-agent"
@@ -180,6 +220,57 @@ class _FakeValuationAgent:
         return self._responses.pop(0)
 
 
+def test_dcf_candidate_distinguishes_wacc_cells_from_target_price_cells() -> None:
+    analysis = {
+        "method": "dcf_wacc_sensitivity",
+        "valuation_date": {
+            "value": "2022-10-26",
+            "source": "DCF!E3",
+            "source_cells": ["DCF!E3"],
+            "evidence_ids": ["cell-date"],
+        },
+        "scenarios": [
+            {
+                "scenario": "base",
+                "value": 107.32161372122876,
+                "unit": "CNY/share",
+                "source": "DCF!N27",
+                "source_cells": ["DCF!H27", "DCF!N27"],
+                "evidence_ids": ["cell-wacc", "cell-target"],
+                "derivation_method": "dcf_wacc_sensitivity",
+                "assumption_name": "WACC",
+                "assumption_value": 0.082,
+                "confidence": 0.9,
+                "period": "估值日",
+            }
+        ],
+    }
+    version = {
+        "doc_id": "doc-model",
+        "original_filename": "300274 v44.xlsx",
+        "document_date": "",
+        "model_version_id": "version-1",
+    }
+
+    evidence = valuation._valuation_candidate_evidence(version=version, analysis=analysis)
+    by_source = {item["source_ref"]: item for item in evidence}
+    assert by_source["DCF!H27"]["source_text"] == "基准情景 WACC：8.20%"
+    assert by_source["DCF!H27"]["metadata"]["evidence_role"] == "scenario_assumption"
+    assert by_source["DCF!N27"]["source_text"] == ("基准目标价：107.32161372122876 CNY/share")
+    assert by_source["DCF!N27"]["metadata"]["evidence_role"] == "derived_value"
+
+    candidate = valuation._investment_valuation_candidate(
+        dataset_id="demo",
+        series={"series_id": "series-1"},
+        version=version,
+        analysis=analysis,
+    )
+    assert candidate is not None
+    assert candidate["report_period"] == "2022-10-26"
+    assert candidate["metadata"]["valuation_model_stale"] is True
+    assert candidate["metadata"]["valuation_date_source"] == "DCF!E3"
+
+
 def test_period_header_is_never_treated_as_a_writable_model_input() -> None:
     assert valuation_agent._looks_like_period_header(
         {"period": "2025E", "value_numeric": 2025, "unit": ""}
@@ -187,6 +278,116 @@ def test_period_header_is_never_treated_as_a_writable_model_input() -> None:
     assert not valuation_agent._looks_like_period_header(
         {"period": "2025E", "value_numeric": 3683.9, "unit": "RMBm"}
     )
+
+
+@pytest.mark.parametrize("target_timing", ["before_model", "after_model"])
+def test_investment_target_binds_model_identity_and_uses_agent_target_price(
+    tmp_path: Path, target_timing: str
+) -> None:
+    database = tmp_path / "collection.sqlite3"
+    _create_collection(database)
+    if target_timing == "before_model":
+        _put_sungrow_target(database)
+    _insert_model(
+        database,
+        doc_id="doc-v1",
+        logical_doc_id="logical-demo",
+        version_no=1,
+        current=True,
+        checksum="checksum-v1",
+        target_price=100,
+        wacc=0.10,
+        revenue=1000,
+    )
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "UPDATE documents SET company_name='', company_ticker='' WHERE doc_id='doc-v1'"
+        )
+
+    valuation.enqueue_model_documents(database, "demo")
+    ingested = valuation.process_next_job(database, "demo")
+    assert ingested is not None
+    assert ingested["status"] == "completed"
+    if target_timing == "before_model":
+        metric_refresh = valuation.process_next_job(database, "demo")
+        assert metric_refresh is not None
+        assert metric_refresh["status"] == "completed"
+    else:
+        _put_sungrow_target(database)
+
+    series = valuation.list_series(database, "demo")
+    assert len(series) == 1
+    assert series[0]["company_name"] == "阳光电源"
+    assert series[0]["company_ticker"] == "300274.SZ"
+    assert series[0]["identity_source"] == "investment_tracking_target"
+    assert series[0]["identity_status"] == "validated_directory_match"
+
+    assert (
+        investment_tracking.list_candidates(database, "demo", category="valuation_assumption")
+        == []
+    )
+    persisted = investment_tracking.upsert_candidates(
+        database,
+        "demo",
+        [
+            {
+                "category": "valuation_assumption",
+                "field_key": "valuation_assumption.target_price",
+                "field_name": "目标价",
+                "value_type": "number",
+                "value_numeric": 100,
+                "value_text": "100元/股",
+                "unit": "CNY/share",
+                "currency": "CNY",
+                "report_period": "12M",
+                "scope": "base",
+                "status": "pending_confirmation",
+                "confidence": 0.96,
+                "evidence": [
+                    {
+                        "evidence_id": "cell:target-price",
+                        "evidence_type": "cell",
+                        "document_id": "doc-v1",
+                        "document_name": "valuation.xlsx",
+                        "sheet_name": "DCF",
+                        "cell_range": "E10",
+                        "source_ref": "DCF!E10",
+                        "source_text": "Target Price (CNY/share) | 100",
+                    }
+                ],
+                "metadata": {
+                    "extraction_method": "llm_agent_tool_retrieval",
+                    "semantic_role": "explicit_target_price",
+                },
+            }
+        ],
+        actor="test-agent",
+    )
+    sync = valuation.sync_investment_valuation_candidates(database, "demo")
+    assert sync == {
+        "status": "completed",
+        "reason": "",
+        "candidates": [persisted[0]["candidate_id"]],
+    }
+
+    candidates = investment_tracking.list_candidates(
+        database, "demo", category="valuation_assumption"
+    )
+    assert len(candidates) == 1
+    candidate = candidates[0]
+    assert candidate["field_key"] == "valuation_assumption.target_price"
+    assert candidate["value_numeric"] == pytest.approx(100)
+    assert candidate["status"] == "pending_confirmation"
+    assert candidate["metadata"]["extraction_method"] == "llm_agent_tool_retrieval"
+    assert candidate["evidence"][0]["source_ref"] == "DCF!E10"
+    with sqlite3.connect(database) as conn:
+        conn.row_factory = sqlite3.Row
+        analysis = valuation.private_fund_valuation_metrics._target_price_analysis(
+            conn, series[0]["current_model_version_id"]
+        )
+    assert analysis["method"] == "agent_semantic_target_price"
+    assert analysis["scenarios"][0]["value"] == pytest.approx(100)
+    assert analysis["scenarios"][0]["derivation_method"] == "agent_semantic_extraction"
 
 
 def test_builds_series_versions_changes_and_alerts(tmp_path: Path) -> None:
@@ -438,9 +639,7 @@ def test_valuation_tracking_http_api_exposes_comparison_and_lifecycle(
     queued = client.post("/v1/private-fund/projects/demo/valuation-tracking/run")
     assert queued.status_code == 202
     assert len(queued.json()["jobs"]) == 2
-    assert {job["job_type"] for job in queued.json()["jobs"]} == {
-        "model_version_ingested"
-    }
+    assert {job["job_type"] for job in queued.json()["jobs"]} == {"model_version_ingested"}
 
     alert = overview["alerts"][0]
     acknowledged = client.patch(
@@ -463,12 +662,7 @@ def test_valuation_tracking_http_api_exposes_comparison_and_lifecycle(
 def test_standalone_valuation_worker_discovers_and_drains_models(tmp_path: Path) -> None:
     workspace = tmp_path / "datasets"
     database = (
-        workspace
-        / "test-user"
-        / "private_fund_datasets"
-        / "demo"
-        / "meta"
-        / "collection.sqlite3"
+        workspace / "test-user" / "private_fund_datasets" / "demo" / "meta" / "collection.sqlite3"
     )
     database.parent.mkdir(parents=True)
     _create_collection(database)

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "architecture": "typescript-pi-electron",
+  "applications": [
+    "agent-worker",
+    "api",
+    "job-worker",
+    "obsidian-worker"
+  ],
+  "packages": [
+    "agent-runtime",
+    "auth",
+    "compute-client",
+    "compute-projector",
+    "contracts",
+    "core",
+    "db",
+    "job-queue",
+    "obsidian-projector",
+    "research-store",
+    "workflow-store"
+  ]
+}

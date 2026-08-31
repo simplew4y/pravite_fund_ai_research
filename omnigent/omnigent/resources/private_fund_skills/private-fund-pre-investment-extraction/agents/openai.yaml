@@ -1,0 +1,4 @@
+interface:
+  display_name: "投前字段提取"
+  short_description: "从项目证据提取五类投前候选字段，校验后交由人工确认"
+  default_prompt: "Use $private-fund-pre-investment-extraction to identify evidence-backed pre-investment candidate fields."

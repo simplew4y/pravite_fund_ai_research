@@ -164,6 +164,10 @@ def _make_spec(
     return AgentSpec(
         spec_version=1,
         skills=skills or [],
+        # Keep unit tests hermetic: repository-level host skills may include
+        # resources and would otherwise auto-register read_skill_file even
+        # when the explicit test fixture has no bundled resources.
+        skills_filter="none",
         mcp_servers=mcp_servers or [],
         local_tools=local_tools or [],
     )
@@ -1172,6 +1176,11 @@ def test_private_fund_builtins_register_only_when_declared() -> None:
     names = [
         "private_fund_dataset_status",
         "private_fund_knowledge_status",
+        "private_fund_valuation_workbook_list",
+        "private_fund_valuation_workbook_search",
+        "private_fund_valuation_read_range",
+        "private_fund_valuation_formula_trace",
+        "private_fund_valuation_eps_sensitivity",
         "private_fund_dataset_search",
         "private_fund_source_detail",
         "private_fund_dataset_memo",
@@ -1203,6 +1212,18 @@ def test_private_fund_builtins_register_only_when_declared() -> None:
     assert registered["private_fund_source_detail"]["function"]["parameters"]["required"] == [
         "evidence_id"
     ]
+    assert (
+        registered["private_fund_valuation_workbook_list"]["function"]["parameters"].get(
+            "required"
+        )
+        is None
+    )
+    assert registered["private_fund_valuation_workbook_search"]["function"]["parameters"][
+        "required"
+    ] == ["document_id", "query"]
+    assert registered["private_fund_valuation_eps_sensitivity"]["function"]["parameters"][
+        "required"
+    ] == ["document_id"]
     bare = {
         schema["function"]["name"]
         for schema in ToolManager(AgentSpec(spec_version=1)).get_tool_schemas()

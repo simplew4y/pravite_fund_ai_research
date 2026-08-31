@@ -192,17 +192,17 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
     }
 
 
-
-
 def _canonical_security_ticker(value: Any) -> tuple[str, str, str, str]:
     raw = unicodedata.normalize("NFKC", str(value or "")).strip().upper()
     hk = re.fullmatch(r"(\d{1,5})\.HK", raw)
     if hk:
         digits = hk.group(1).lstrip("0") or "0"
         return f"{digits}.HK", "hk", "HK", digits.zfill(5)
-    a_share = re.fullmatch(r"(\d{6})(?:\.(SZ|SH|BJ))?", raw)
+    a_share = re.fullmatch(r"(\d{6})(?:\.(SZ|SH|SS|BJ))?", raw)
     if a_share:
         digits, exchange = a_share.groups()
+        if exchange == "SS":
+            exchange = "SH"
         if not exchange:
             if digits.startswith(("4", "8")):
                 exchange = "BJ"
@@ -211,7 +211,9 @@ def _canonical_security_ticker(value: Any) -> tuple[str, str, str, str]:
             else:
                 exchange = "SZ"
         return f"{digits}.{exchange}", "a_share", exchange, digits
-    raise ValueError("unsupported security ticker format; first phase supports A-share and HK .HK tickers")
+    raise ValueError(
+        "unsupported security ticker format; first phase supports A-share and HK .HK tickers"
+    )
 
 
 def _security_cache_seed(now: str) -> list[dict[str, str]]:
@@ -219,6 +221,7 @@ def _security_cache_seed(now: str) -> list[dict[str, str]]:
         ("阳光电源", "300274.SZ", "a_share", "SZ"),
         ("宁德时代", "300750.SZ", "a_share", "SZ"),
         ("贵州茅台", "600519.SH", "a_share", "SH"),
+        ("寒武纪", "688256.SH", "a_share", "SH"),
         ("腾讯控股", "700.HK", "hk", "HK"),
         ("阿里巴巴-W", "9988.HK", "hk", "HK"),
     ]
@@ -242,9 +245,6 @@ def _security_cache_seed(now: str) -> list[dict[str, str]]:
 
 def _ensure_security_directory_cache(conn: sqlite3.Connection) -> None:
     if "valuation_security_directory" not in _tables(conn):
-        return
-    count = int(conn.execute("SELECT COUNT(*) FROM valuation_security_directory").fetchone()[0])
-    if count:
         return
     now = _now_iso()
     for entry in _security_cache_seed(now):
@@ -302,7 +302,11 @@ def _find_security_candidate(
         return None, ["security_not_found_in_supported_directory"]
     candidate = _security_candidate_payload(row)
     candidate_name = _normalize(candidate["company_name"])
-    if normalized_name and normalized_name not in candidate_name and candidate_name not in normalized_name:
+    if (
+        normalized_name
+        and normalized_name not in candidate_name
+        and candidate_name not in normalized_name
+    ):
         reasons.append("company_name_and_ticker_do_not_match_same_directory_record")
     if reasons:
         return candidate, reasons
@@ -334,6 +338,7 @@ def search_security_directory(
             (f"%{needle}%", f"%{needle}%", needle, max(1, min(limit, 20))),
         ).fetchall()
         return [_security_candidate_payload(row) for row in rows]
+
 
 def ensure_valuation_schema(conn: sqlite3.Connection, dataset_id: str | None = None) -> None:
     """Create the additive valuation-tracking schema in one collection DB."""
@@ -1597,9 +1602,7 @@ def enqueue_context_refresh(
         fingerprint = _current_document_fingerprint(conn, dataset_id)
         conn.commit()
     selected_document_ids = list(
-        dict.fromkeys(
-            str(item).strip() for item in (document_ids or []) if str(item).strip()
-        )
+        dict.fromkeys(str(item).strip() for item in (document_ids or []) if str(item).strip())
     )
     normalized_document_ids = selected_document_ids or None
     selection_mode = "selected_documents" if normalized_document_ids else "all_current"
@@ -1618,7 +1621,9 @@ def enqueue_context_refresh(
         f"{private_fund_valuation_impact_agent.EXTRACTOR_VERSION}:"
         f"{selection_mode}:{_digest(_json(normalized_document_ids))}:{manual_run_key}"
         if scope["model_version_id"]
-        else f"{fingerprint}:{source_id}" if source_id else fingerprint
+        else f"{fingerprint}:{source_id}"
+        if source_id
+        else fingerprint
     )
     return enqueue_job(
         collection_db,
@@ -1707,6 +1712,290 @@ def enqueue_market_data_refresh(
     )
 
 
+def _valuation_candidate_currency(unit: Any) -> str:
+    normalized = str(unit or "").strip().upper()
+    if normalized.startswith(("CNY", "RMB")):
+        return "CNY"
+    if normalized.startswith("HKD"):
+        return "HKD"
+    if normalized.startswith("USD"):
+        return "USD"
+    if normalized.startswith("EUR"):
+        return "EUR"
+    return ""
+
+
+def _valuation_candidate_evidence(
+    *,
+    version: dict[str, Any],
+    analysis: dict[str, Any],
+) -> list[dict[str, Any]]:
+    labels = {"upside": "乐观目标价", "base": "基准目标价", "downside": "悲观目标价"}
+    evidence: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    entries = [
+        (scenario, labels.get(str(scenario.get("scenario") or ""), "模型目标价"))
+        for scenario in analysis.get("scenarios") or []
+        if isinstance(scenario, dict)
+    ]
+    bvps = analysis.get("bvps")
+    if isinstance(bvps, dict):
+        entries.append((bvps, "每股净资产"))
+    valuation_date = analysis.get("valuation_date")
+    if isinstance(valuation_date, dict):
+        entries.append((valuation_date, "估值日期"))
+    for entry, label in entries:
+        evidence_ids = [str(item) for item in entry.get("evidence_ids") or [] if str(item)]
+        if not evidence_ids and entry.get("evidence_id"):
+            evidence_ids = [str(entry["evidence_id"])]
+        source_cells = [str(item) for item in entry.get("source_cells") or [] if str(item)]
+        if not source_cells and entry.get("source"):
+            source_cells = [str(entry["source"])]
+        for index, evidence_id in enumerate(evidence_ids or [""]):
+            source_ref = source_cells[min(index, len(source_cells) - 1)] if source_cells else ""
+            key = (evidence_id, source_ref)
+            if key in seen:
+                continue
+            seen.add(key)
+            sheet_name, cell_range = "", ""
+            if "!" in source_ref:
+                sheet_name, cell_range = source_ref.rsplit("!", 1)
+            assumption_name = str(entry.get("assumption_name") or "").strip()
+            assumption_value = _safe_float(entry.get("assumption_value"))
+            is_assumption_source = bool(
+                assumption_name
+                and assumption_value is not None
+                and source_ref
+                and source_ref != str(entry.get("source") or "")
+            )
+            if is_assumption_source:
+                scenario_label = {
+                    "upside": "乐观情景",
+                    "base": "基准情景",
+                    "downside": "悲观情景",
+                }.get(str(entry.get("scenario") or ""), "估值情景")
+                displayed_assumption = (
+                    assumption_value * 100 if abs(assumption_value) <= 1 else assumption_value
+                )
+                source_text = f"{scenario_label} {assumption_name}：{displayed_assumption:.2f}%"
+                evidence_role = "scenario_assumption"
+            else:
+                source_text = f"{label}：{entry.get('value')} {entry.get('unit') or ''}".strip()
+                evidence_role = "derived_value"
+            evidence.append(
+                {
+                    "evidence_id": evidence_id,
+                    "evidence_type": "cell",
+                    "document_id": str(version.get("doc_id") or ""),
+                    "document_name": str(version.get("original_filename") or ""),
+                    "sheet_name": sheet_name,
+                    "cell_range": cell_range,
+                    "source_ref": source_ref,
+                    "source_text": source_text,
+                    "content_type": "excel_cell",
+                    "document_date": str(version.get("document_date") or ""),
+                    "metadata": {
+                        "scenario": str(entry.get("scenario") or ""),
+                        "derivation_method": str(entry.get("derivation_method") or ""),
+                        "evidence_role": evidence_role,
+                    },
+                }
+            )
+    return evidence
+
+
+def _investment_valuation_candidate(
+    *,
+    dataset_id: str,
+    series: dict[str, Any],
+    version: dict[str, Any],
+    analysis: dict[str, Any],
+) -> dict[str, Any] | None:
+    scenarios = [dict(item) for item in analysis.get("scenarios") or [] if isinstance(item, dict)]
+    base = next((item for item in scenarios if item.get("scenario") == "base"), None)
+    if base is None and len(scenarios) == 1:
+        base = scenarios[0]
+    base_value = _safe_float((base or {}).get("value"))
+    if base is None or base_value is None:
+        return None
+    unit = str(base.get("unit") or "")
+    currency = _valuation_candidate_currency(unit)
+    numeric_metrics: list[dict[str, Any]] = []
+    scenario_specs = {
+        "upside": ("target_price_high", "乐观目标价", "range_upper"),
+        "downside": ("target_price_low", "悲观目标价", "range_lower"),
+    }
+    for scenario in scenarios:
+        spec = scenario_specs.get(str(scenario.get("scenario") or ""))
+        value = _safe_float(scenario.get("value"))
+        if spec is None or value is None:
+            continue
+        key, label, comparison = spec
+        numeric_metrics.append(
+            {
+                "key": key,
+                "label": label,
+                "value": value,
+                "unit": str(scenario.get("unit") or unit),
+                "currency": _valuation_candidate_currency(scenario.get("unit") or unit),
+                "role": "supporting",
+                "comparison": comparison,
+            }
+        )
+    assumption_value = _safe_float(base.get("assumption_value"))
+    if assumption_value is not None and str(base.get("assumption_name") or "").upper() == "WACC":
+        numeric_metrics.append(
+            {
+                "key": "wacc",
+                "label": "基准 WACC",
+                "value": assumption_value * 100
+                if abs(assumption_value) <= 1
+                else assumption_value,
+                "unit": "%",
+                "currency": "",
+                "role": "supporting",
+            }
+        )
+    bvps = analysis.get("bvps")
+    if isinstance(bvps, dict) and (bvps_value := _safe_float(bvps.get("value"))) is not None:
+        numeric_metrics.append(
+            {
+                "key": "bvps",
+                "label": f"BVPS · {(bvps.get('period') or '期间未注明')!s}",
+                "value": bvps_value,
+                "unit": str(bvps.get("unit") or unit),
+                "currency": _valuation_candidate_currency(bvps.get("unit") or unit),
+                "role": "supporting",
+            }
+        )
+    if (pbv := _safe_float(base.get("pbv_implied"))) is not None:
+        numeric_metrics.append(
+            {
+                "key": "pbv_implied",
+                "label": "基准 P/BV Implied",
+                "value": pbv,
+                "unit": "x",
+                "currency": "",
+                "role": "supporting",
+            }
+        )
+    scenario_labels = {"upside": "乐观", "base": "基准", "downside": "悲观"}
+    scenario_summary = " / ".join(
+        f"{scenario_labels.get(str(item.get('scenario') or ''), '情景')}"
+        f" {float(item['value']):.2f}"
+        for item in scenarios
+        if _safe_float(item.get("value")) is not None
+    )
+    method = str(analysis.get("method") or "")
+    valuation_date = analysis.get("valuation_date")
+    valuation_date_value = (
+        str(valuation_date.get("value") or "") if isinstance(valuation_date, dict) else ""
+    )
+    valuation_age_days: int | None = None
+    if valuation_date_value:
+        try:
+            valuation_age_days = (
+                datetime.now(timezone.utc).date()
+                - datetime.fromisoformat(valuation_date_value).date()
+            ).days
+        except ValueError:
+            valuation_age_days = None
+    return {
+        "candidate_id": f"ifc_{_digest(dataset_id, series['series_id'], 'valuation_target')}",
+        "category": "valuation_assumption",
+        "field_key": "valuation_assumption.target_price",
+        "field_name": "DCF每股合理价值" if method == "dcf_wacc_sensitivity" else "目标价",
+        "value_type": "number",
+        "value_numeric": base_value,
+        "value_text": str(base_value),
+        "unit": unit,
+        "currency": currency,
+        "report_period": str(
+            valuation_date_value or base.get("period") or version.get("document_date") or "估值日"
+        ),
+        "scope": "base",
+        "status": "pending_confirmation",
+        "confidence": float(base.get("confidence") or 0.85),
+        "evidence": _valuation_candidate_evidence(version=version, analysis=analysis),
+        "metadata": {
+            "candidate_owner": "valuation_model",
+            "extraction_method": "valuation_model_deterministic",
+            "series_id": str(series.get("series_id") or ""),
+            "model_version_id": str(version.get("model_version_id") or ""),
+            "target_scenario_method": method,
+            "target_scenarios": scenarios,
+            "numeric_metrics": numeric_metrics,
+            "valuation_date": valuation_date_value,
+            "valuation_date_source": (
+                str(valuation_date.get("source") or "") if isinstance(valuation_date, dict) else ""
+            ),
+            "valuation_age_days": valuation_age_days,
+            "valuation_model_stale": bool(
+                valuation_age_days is not None and valuation_age_days > 365
+            ),
+            "valuation_stale_threshold_days": 365,
+            "numeric_summary": (
+                f"{scenario_summary}。幅度比仅衡量目标价涨跌空间，不代表情景发生概率。"
+                if scenario_summary
+                else ""
+            ),
+        },
+    }
+
+
+def sync_investment_valuation_candidates(
+    collection_db: Path,
+    dataset_id: str,
+    *,
+    series_id: str = "",
+    model_version_id: str = "",
+) -> dict[str, Any]:
+    """Reconcile Agent-owned target-price candidates without creating rule-owned values.
+
+    Target-price semantics belong to the pre-investment extraction Agent. Valuation
+    tracking consumes that candidate as evidence, but must not manufacture a second
+    candidate from metric-name, period, or unit heuristics.
+    """
+
+    del series_id, model_version_id  # retained for the public reconciliation API
+    with _connect(collection_db) as conn:
+        ensure_valuation_schema(conn, dataset_id)
+        if "investment_tracking_targets" not in _tables(conn):
+            return {"status": "skipped", "reason": "investment_target_missing", "candidates": []}
+        target = conn.execute(
+            "SELECT 1 FROM investment_tracking_targets WHERE dataset_id=?",
+            (dataset_id,),
+        ).fetchone()
+        if target is None:
+            return {"status": "skipped", "reason": "investment_target_missing", "candidates": []}
+        if "investment_field_candidates" not in _tables(conn):
+            return {
+                "status": "completed",
+                "reason": "agent_target_price_unavailable",
+                "candidates": [],
+            }
+        rows = conn.execute(
+            """
+            SELECT candidate_id
+            FROM investment_field_candidates
+            WHERE dataset_id=?
+              AND field_key='valuation_assumption.target_price'
+              AND status<>'rejected'
+              AND COALESCE(json_extract(metadata_json, '$.extraction_method'), '')
+                  IN ('llm_agent_tool_retrieval', 'llm_evidence_whitelist')
+            ORDER BY CASE status WHEN 'verified' THEN 0 ELSE 1 END,
+                     confidence DESC, updated_at DESC, candidate_id
+            """,
+            (dataset_id,),
+        ).fetchall()
+    candidate_ids = [str(row["candidate_id"]) for row in rows]
+    return {
+        "status": "completed",
+        "reason": "" if candidate_ids else "agent_target_price_unavailable",
+        "candidates": candidate_ids,
+    }
+
+
 def refresh_current_model_metrics(
     collection_db: Path,
     dataset_id: str,
@@ -1759,7 +2048,17 @@ def refresh_current_model_metrics(
                 }
             )
         conn.commit()
-    return {"series": refreshed, "series_count": len(refreshed)}
+    investment_candidate_sync = sync_investment_valuation_candidates(
+        collection_db,
+        dataset_id,
+        series_id=series_id,
+        model_version_id=model_version_id,
+    )
+    return {
+        "series": refreshed,
+        "series_count": len(refreshed),
+        "investment_candidate_sync": investment_candidate_sync,
+    }
 
 
 def refresh_current_market_data(
@@ -1785,7 +2084,13 @@ def refresh_current_market_data(
               AND (?='' OR current_model_version_id=?)
             ORDER BY updated_at DESC
             """,
-            (dataset_id, str(series_id or ""), str(series_id or ""), str(model_version_id or ""), str(model_version_id or "")),
+            (
+                dataset_id,
+                str(series_id or ""),
+                str(series_id or ""),
+                str(model_version_id or ""),
+                str(model_version_id or ""),
+            ),
         ).fetchall()
         for series_row in series_rows:
             version_row = conn.execute(
@@ -1851,7 +2156,13 @@ def refresh_current_context_cards(
               AND (?='' OR current_model_version_id=?)
             ORDER BY updated_at DESC
             """,
-            (dataset_id, str(series_id or ""), str(series_id or ""), str(model_version_id or ""), str(model_version_id or "")),
+            (
+                dataset_id,
+                str(series_id or ""),
+                str(series_id or ""),
+                str(model_version_id or ""),
+                str(model_version_id or ""),
+            ),
         ).fetchall()
         for series_row in series_rows:
             version_row = conn.execute(
@@ -2046,6 +2357,13 @@ def process_next_job(
             scope_series_id = str(result.get("series_id") or "")
             scope_model_version_id = str(result.get("model_version_id") or "")
             if scope_series_id and scope_model_version_id:
+                identity_sync = sync_model_series_identity_from_investment_target(
+                    collection_db,
+                    dataset_id,
+                    series_id=scope_series_id,
+                    actor="valuation_model_ingest",
+                )
+                result["identity_sync"] = identity_sync
                 enqueue_model_metric_refresh(
                     collection_db,
                     dataset_id,
@@ -2054,14 +2372,20 @@ def process_next_job(
                     series_id=scope_series_id,
                     model_version_id=scope_model_version_id,
                 )
-                enqueue_market_data_refresh(
-                    collection_db,
-                    dataset_id,
-                    refresh_bucket=f"model-{scope_model_version_id}",
-                    trigger="model_ingested",
-                    series_id=scope_series_id,
-                    model_version_id=scope_model_version_id,
-                )
+                identity_updated_series = {
+                    str(item.get("series_id") or "")
+                    for item in identity_sync.get("updated") or []
+                    if isinstance(item, dict)
+                }
+                if scope_series_id not in identity_updated_series:
+                    enqueue_market_data_refresh(
+                        collection_db,
+                        dataset_id,
+                        refresh_bucket=f"model-{scope_model_version_id}",
+                        trigger="model_ingested",
+                        series_id=scope_series_id,
+                        model_version_id=scope_model_version_id,
+                    )
                 enqueue_context_refresh(
                     collection_db,
                     dataset_id,
@@ -2345,8 +2669,6 @@ def compare_versions(
         }
 
 
-
-
 def update_model_series_identity(
     collection_db: Path,
     dataset_id: str,
@@ -2418,7 +2740,8 @@ def update_model_series_identity(
         )
         if "valuation_market_snapshots" in _tables(conn):
             snapshot_columns = {
-                str(row[1]) for row in conn.execute("PRAGMA table_info(valuation_market_snapshots)")
+                str(row[1])
+                for row in conn.execute("PRAGMA table_info(valuation_market_snapshots)")
             }
             if "is_stale" in snapshot_columns:
                 conn.execute(
@@ -2433,7 +2756,9 @@ def update_model_series_identity(
             "SELECT * FROM valuation_model_series WHERE dataset_id=? AND series_id=?",
             (dataset_id, series_id),
         ).fetchone()
-        current_model_version_id = str(updated["current_model_version_id"] or "") if updated else ""
+        current_model_version_id = (
+            str(updated["current_model_version_id"] or "") if updated else ""
+        )
         conn.commit()
     jobs: list[dict[str, Any]] = []
     if current_model_version_id:
@@ -2451,7 +2776,11 @@ def update_model_series_identity(
             )
         )
     series_payload = next(
-        (item for item in list_series(collection_db, dataset_id) if item["series_id"] == series_id),
+        (
+            item
+            for item in list_series(collection_db, dataset_id)
+            if item["series_id"] == series_id
+        ),
         None,
     )
     return {
@@ -2460,6 +2789,82 @@ def update_model_series_identity(
         "audit_id": audit_id,
         "candidate": candidate,
     }
+
+
+def sync_model_series_identity_from_investment_target(
+    collection_db: Path,
+    dataset_id: str,
+    *,
+    series_id: str = "",
+    actor: str = "system",
+) -> dict[str, Any]:
+    """Bind unverified valuation series to the reviewed investment target identity."""
+
+    with _connect(collection_db) as conn:
+        ensure_valuation_schema(conn, dataset_id)
+        if "investment_tracking_targets" not in _tables(conn):
+            return {"status": "skipped", "reason": "investment_target_missing", "updated": []}
+        target = conn.execute(
+            "SELECT * FROM investment_tracking_targets WHERE dataset_id=?",
+            (dataset_id,),
+        ).fetchone()
+        if target is None:
+            return {"status": "skipped", "reason": "investment_target_missing", "updated": []}
+        company_name = str(target["company_name"] or "").strip()
+        company_ticker = str(target["company_ticker"] or "").strip()
+        if not company_name or not company_ticker:
+            return {"status": "skipped", "reason": "investment_identity_incomplete", "updated": []}
+        try:
+            canonical_ticker, _market, _exchange, _provider_symbol = _canonical_security_ticker(
+                company_ticker
+            )
+        except ValueError as exc:
+            return {"status": "skipped", "reason": str(exc), "updated": []}
+        rows = conn.execute(
+            """
+            SELECT * FROM valuation_model_series
+            WHERE dataset_id=? AND (?='' OR series_id=?)
+            ORDER BY updated_at DESC
+            """,
+            (dataset_id, str(series_id or ""), str(series_id or "")),
+        ).fetchall()
+        pending_series_ids = [
+            str(row["series_id"])
+            for row in rows
+            if str(row["company_ticker"] or "").upper() != canonical_ticker
+            or str(row["identity_status"] or "") != "validated_directory_match"
+        ]
+
+    updated: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    for pending_series_id in pending_series_ids:
+        try:
+            result = update_model_series_identity(
+                collection_db,
+                dataset_id,
+                pending_series_id,
+                company_name=company_name,
+                company_ticker=company_ticker,
+                actor=actor,
+                change_source="investment_tracking_target",
+            )
+            updated.append(
+                {
+                    "series_id": pending_series_id,
+                    "company_name": str((result.get("candidate") or {}).get("company_name") or ""),
+                    "company_ticker": str((result.get("candidate") or {}).get("ticker") or ""),
+                    "job_count": len(result.get("jobs") or []),
+                }
+            )
+        except (KeyError, ValueError) as exc:
+            errors.append({"series_id": pending_series_id, "error": str(exc)})
+    return {
+        "status": "completed" if not errors else "partial",
+        "reason": "",
+        "updated": updated,
+        "errors": errors,
+    }
+
 
 def list_jobs(collection_db: Path, dataset_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
     with _connect(collection_db) as conn:

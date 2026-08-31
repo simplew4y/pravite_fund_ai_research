@@ -1,0 +1,4 @@
+interface:
+  display_name: "估值模型拆解"
+  short_description: "按公式链拆解估值模型并进行可审计的EPS敏感性分析"
+  default_prompt: "Use $private-fund-valuation-model-analysis to拆解指定券商估值模型的逻辑、核心驱动与EPS敏感性。"

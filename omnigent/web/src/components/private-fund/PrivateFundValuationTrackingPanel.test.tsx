@@ -248,7 +248,46 @@ const overview: PrivateFundValuationTrackingOverview = {
           latestUpside: 0.2,
           status: "completed",
           errorMessage: "",
-          metadata: { adjustment: "raw" },
+          metadata: {
+            adjustment: "raw",
+            upside_to_downside: 2,
+            bvps: { value: 30, period: "2026E", source: "Upload Sheet!T183" },
+            target_scenarios: [
+              {
+                value: 150,
+                scenario: "upside",
+                period: "估值日",
+                source: "DCF!N24",
+                source_cells: ["DCF!H24", "DCF!N24"],
+                latest_upside: 0.5,
+                derivation_label: "敏感性派生",
+                assumption_name: "WACC",
+                assumption_value: 0.067,
+              },
+              {
+                value: 120,
+                scenario: "base",
+                period: "估值日",
+                source: "DCF!N27",
+                source_cells: ["DCF!H27", "DCF!N27"],
+                latest_upside: 0.2,
+                derivation_label: "敏感性派生",
+                assumption_name: "WACC",
+                assumption_value: 0.082,
+              },
+              {
+                value: 75,
+                scenario: "downside",
+                period: "估值日",
+                source: "DCF!N30",
+                source_cells: ["DCF!H30", "DCF!N30"],
+                latest_upside: -0.25,
+                derivation_label: "敏感性派生",
+                assumption_name: "WACC",
+                assumption_value: 0.097,
+              },
+            ],
+          },
           createdAt: "2026-07-21T05:30:00Z",
         },
         metricComparisons: comparisons,
@@ -342,7 +381,7 @@ describe("PrivateFundValuationTrackingPanel", () => {
       expect(within(quarterlyRegion).queryByRole("heading", { name: metric.label })).toBeNull();
     }
 
-    expect(screen.getByText("50.0%", { exact: false })).toBeInTheDocument();
+    expect(screen.getAllByText("50.0%", { exact: false }).length).toBeGreaterThan(0);
     expect(screen.getByText("38.0%", { exact: false })).toBeInTheDocument();
     expect(screen.getByText("25x")).toBeInTheDocument();
     expect(screen.getByText("20x")).toBeInTheDocument();
@@ -354,7 +393,20 @@ describe("PrivateFundValuationTrackingPanel", () => {
     expect(screen.queryByText("临时硬编码", { exact: false })).not.toBeInTheDocument();
     expect(within(region).queryByText("差距", { exact: true })).not.toBeInTheDocument();
     expect(screen.getAllByText("akshare", { exact: false }).length).toBeGreaterThan(0);
-    expect(screen.queryByRole("region", { name: "目标价与市场价格对比" })).toBeNull();
+    const scenarioRegion = screen.getByRole("region", { name: "情景估值与风险收益" });
+    expect(within(scenarioRegion).getByText("2.0 : 1")).toBeInTheDocument();
+    expect(within(scenarioRegion).getByText("乐观")).toBeInTheDocument();
+    expect(within(scenarioRegion).getByText("基准")).toBeInTheDocument();
+    expect(within(scenarioRegion).getByText("悲观")).toBeInTheDocument();
+    expect(within(scenarioRegion).getByText("+50.0%")).toBeInTheDocument();
+    expect(within(scenarioRegion).getByText("-25.0%")).toBeInTheDocument();
+    expect(within(scenarioRegion).getAllByText(/敏感性派生/)).toHaveLength(3);
+    expect(within(scenarioRegion).getByText(/WACC 6.7%/)).toBeInTheDocument();
+    expect(within(scenarioRegion).getByText(/DCF!H24 \+ DCF!N24/)).toBeInTheDocument();
+    expect(within(scenarioRegion).getByText("BVPS · 2026E")).toBeInTheDocument();
+    expect(within(scenarioRegion).getByText("Upload Sheet!T183")).toBeInTheDocument();
+    expect(within(scenarioRegion).getAllByText("P/BV Implied")).toHaveLength(3);
+    expect(within(scenarioRegion).getByText("5.00x")).toBeInTheDocument();
   });
 
   it("does not render the market-data error banner", () => {
